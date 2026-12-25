@@ -40,7 +40,7 @@ Serve l'accesso SSH come root (Homebrew Channel). Dal PC, con Git Bash:
 ./installa.sh root@<indirizzo della TV>
 ```
 
-A mano: copiare `tv/server.js` e `tv/start.sh` in `/home/root/tvfast/`, `tv/91-tvfast` in
+A mano: copiare `tv/server.js`, `tv/pagina.html` e `tv/start.sh` in `/home/root/tvfast/`, `tv/91-tvfast` in
 `/var/lib/webosbrew/init.d/`, rendere eseguibili gli ultimi due e lanciare `/home/root/tvfast/start.sh`.
 
 ### Configurazione
@@ -61,7 +61,8 @@ A mano: copiare `tv/server.js` e `tv/start.sh` in `/home/root/tvfast/`, `tv/91-t
 - L'indirizzo dell'add-on può contenere la chiave del servizio debrid: resta in `/home/root/tvfast/data/`, leggibile
   solo dal programma, e non compare né nella pagina né nel registro. **Non va mai messo in questo repo.**
 - Add-on e film rispondono solo alla TV stessa. Dalla rete di casa si apre la pagina di stato e configurazione,
-  senza password: chi è collegato alla rete vede se c'è un film in corso (mai il titolo) e può sostituire l'add-on, ma
+  senza password: chi è collegato alla rete vede se c'è un film in corso e quanto è grande il file (mai il
+  titolo) e può sostituire l'add-on, ma
   non leggere quello salvato.
 - Quando un film rallenta, Proxy TV prova a collegarsi al router e a `1.1.1.1` per capire dove sta il problema. Non invia
   dati.
@@ -70,7 +71,8 @@ A mano: copiare `tv/server.js` e `tv/start.sh` in `/home/root/tvfast/`, `tv/91-t
 ## Controlli e problemi
 
 - **Pagina di stato**: `http://<indirizzo della TV>:7010`, da un telefono o un PC collegato alla rete di casa. Mostra
-  velocità, scorta e ultimi problemi.
+  a che punto è il film in GB, i grafici di scorta e velocità degli ultimi 10 minuti e gli ultimi problemi. I dati stanno
+  in memoria e ripartono da zero con un altro film.
 - Registro: `/tmp/tvfast.log`. Stato, dalla TV: `curl http://127.0.0.1:7010/stats`.
 - "scorta finita per N s" nel registro: la sorgente non è bastata e il film può essersi fermato.
 - "blocco ripreso: lenta" nel registro: una connessione si era fermata ed è stata riaperta.

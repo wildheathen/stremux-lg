@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Added
+
+- Pagina di stato con i grafici degli ultimi 10 minuti: MB di scorta, velocità di scaricamento e consumo del film.
+  Toccando un grafico si leggono i valori di quel momento.
+- Avanzamento del film in GB, dati scaricati, velocità massima, scorta minima e connessioni riaperte.
+
+### Changed
+
+- Prima di segnalare un problema nella rete di casa o nella linea, Proxy TV riprova: con la TV molto carica una risposta
+  può perdersi.
+
 ## [1.2.0] - 2026-12-26
 
 ### Added

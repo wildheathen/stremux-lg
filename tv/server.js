@@ -9,7 +9,7 @@ const http = require('http'), https = require('https'), url = require('url');
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const PassThrough = require('stream').PassThrough;
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const PORT = +process.env.TVFAST_PORT || 7010;
 const DATA = process.env.TVFAST_DATA || path.join(__dirname, 'data');
 const TEST = process.env.TVFAST_TEST === '1'; // ammette add-on in http, solo per le prove
@@ -352,7 +352,7 @@ function multi(req, res, item) {
   const agents = { 'http:': new http.Agent(opt), 'https:': new https.Agent(opt) };
   const segs = []; // blocchi in ordine; il primo e' quello che il lettore sta ricevendo
   let next = +range[1], end = range[2] ? +range[2] : Infinity, total = 0;
-  let active = 0, conns = 1, held = 0, failSince = 0, good = 0, usual = 0, emptyAt = 0, waiting = 0, headed = false, closed = false, rescued = false;
+  let active = 0, conns = 1, held = 0, failSince = 0, good = 0, usual = 0, emptyAt = 0, waiting = 0, moved = 0, headed = false, closed = false, rescued = false;
 
   const drop = c => { c.closed = true; if (c.up) c.up.destroy(); if (c.req) c.req.abort(); };
   const cleanup = () => {
@@ -452,7 +452,7 @@ function multi(req, res, item) {
       }
       const last = s.sent + n >= s.len;
       const piece = s.buf.slice(s.sent, s.sent + n);
-      s.sent += n; waiting += n;
+      s.sent += n; waiting += n; moved = Date.now();
       if (last) { segs.shift(); leaving.add(s); }
       res.write(piece, err => {
         if (err || closed) return; // alla chiusura ci pensa cleanup()
@@ -486,7 +486,8 @@ function multi(req, res, item) {
       if (!allSlow || ++c.slow >= 3) retry(s, c, 'lenta');
     });
   }, 250);
-  const me = { schedule, ready: () => segs.reduce((n, s) => n + s.got - s.sent, waiting) };
+  const me = { schedule, ready: () => segs.reduce((n, s) => n + s.got - s.sent, waiting),
+    info: () => headed ? { total, pos: segs.length ? segs[0].from + segs[0].sent : next, moved } : null };
   clients.add(me);
   schedule();
 }
@@ -519,52 +520,67 @@ function calibrate() { if (!routerSeen) reachRouter().then(v => { if (v !== null
 function diagnose(what) {
   if (Date.now() - lastDiagnosis < 30000) return;
   lastDiagnosis = Date.now();
-  Promise.all([reachRouter(), reach(NET[0], +NET[1])]).then(v => note(what + ': ' + (
+  // con la TV molto carica una risposta puo' perdersi: prima di dare la colpa alla rete di casa si riprova
+  const twice = f => f().then(v => v !== null ? v : new Promise(ok => setTimeout(ok, 1000)).then(f));
+  Promise.all([twice(reachRouter), twice(() => reach(NET[0], +NET[1]))]).then(v => note(what + ': ' + (
     routerSeen && v[0] === null ? 'il router non risponde, problema nella rete di casa'
       : v[1] === null ? 'Internet non risponde, problema della linea'
         : v[1] > 400 ? 'linea Internet molto lenta a rispondere'
           : 'la linea risponde bene, lenta la sorgente')));
 }
-const now = { t: Date.now(), bytes: 0, out: 0, down: 0, play: 0 };
-setInterval(() => {
+// Il film in corso e il suo andamento, per la pagina di stato. Un campione ogni 2 secondi, al massimo 10 minuti:
+// [ora, scorta MB, scaricamento Mbps, film Mbps]. Tutto in memoria: si azzera quando cambia il film.
+const TICK_MS = 2000, SAMPLES = 300, MB = 1e6;
+const now = { t: Date.now(), bytes: 0, out: 0, down: 0, play: 0, ready: 0 };
+let film = null, series = [], filmCount = 0;
+function sample() {
   const t = Date.now(), ms = Math.max(1, t - now.t), mbps = n => n * 8 / 1000 / ms;
-  now.down = now.down * 0.5 + mbps(stats.bytes - now.bytes) * 0.5;
-  now.play = now.play * 0.8 + mbps(stats.out - now.out) * 0.2;
+  const smooth = (old, v, k) => old < 1 ? v : old * k + v * (1 - k); // media mobile, che parte dal primo valore vero
+  now.down = smooth(now.down, mbps(stats.bytes - now.bytes), 0.5);
+  now.play = smooth(now.play, mbps(stats.out - now.out), 0.8);
+  // il lettore apre anche richieste brevi, per l'indice del file: conta quella che si e' mossa per ultima
+  let main = null;
+  clients.forEach(c => { const i = c.info(); if (i && (!main || i.moved > main.i.moved)) main = { c, i }; });
+  now.ready = main ? main.c.ready() : 0;
+  if (main) {
+    if (!film || film.total !== main.i.total) {
+      film = { total: main.i.total, bytes0: now.bytes, retries0: stats.retries, peak: 0, low: null, full: false }; series = []; filmCount++;
+    }
+    film.pos = main.i.pos; film.bytes = stats.bytes - film.bytes0; film.retries = stats.retries - film.retries0;
+    film.peak = Math.max(film.peak, now.down);
+    if (isFull()) film.full = true;
+    if (film.full) film.low = film.low === null ? now.ready : Math.min(film.low, now.ready); // il riempimento iniziale non conta
+    series.push([t, Math.round(now.ready / MB), Math.round(now.down), Math.round(now.play)]);
+    if (series.length > SAMPLES) series.shift();
+  }
   now.t = t; now.bytes = stats.bytes; now.out = stats.out;
-}, 2000).unref();
-function status() {
-  const ready = Array.from(clients).reduce((n, c) => Math.max(n, c.ready()), 0);
+}
+setInterval(sample, TICK_MS).unref();
+function isFull() { return now.ready > (POOL - CONNS - 2) * SEG; }
+function status(query) { // la pagina chiede solo i campioni che non ha ancora
+  const mb = n => Math.round(n / MB), since = +query.film === filmCount ? +query.da || 0 : 0;
   return {
-    film: stats.open > 0, scarica_mbps: Math.round(now.down), film_mbps: Math.round(now.play),
-    scorta_mb: Math.round(ready / 1048576), scorta_s: now.play > 1 ? Math.round(ready * 8 / 1e6 / now.play) : null,
-    piena: ready > (POOL - CONNS - 2) * SEG, riaperte: stats.retries, versione: VERSION, ultimi: events
+    film: stats.open > 0, ora: Date.now(), numero: filmCount, scarica_mbps: Math.round(now.down), film_mbps: Math.round(now.play),
+    scorta_mb: mb(now.ready), scorta_s: now.play > 1 ? Math.round(now.ready * 8 / 1e6 / now.play) : null,
+    piena: isFull(), riaperte: stats.retries, versione: VERSION, ultimi: events,
+    dati_film: film && {
+      totale_mb: mb(film.total), posizione_mb: mb(film.pos), scaricati_mb: mb(film.bytes), massima_mbps: Math.round(film.peak),
+      scorta_minima_mb: film.low === null ? null : mb(film.low), riaperte: film.retries
+    },
+    serie: series.filter(x => x[0] > since)
   };
 }
 
 // ---- pagina di configurazione ----
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const PAGE = fs.readFileSync(path.join(__dirname, 'pagina.html'), 'utf8');
 function page(msg) {
-  return `<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Proxy TV</title>
-<style>body{font:17px/1.45 system-ui;max-width:640px;margin:32px auto;padding:0 16px;background:#17181c;color:#e8e8ea}h2{font-size:20px;margin:36px 0 8px}textarea{width:100%;box-sizing:border-box;height:110px;background:#24262c;color:inherit;border:1px solid #6b6e78;border-radius:8px;padding:10px;font:15px monospace}button{font:inherit;padding:10px 18px;border-radius:8px;border:0;background:#6a48ee;color:#fff;margin-top:10px}.m{background:#2b2e36;padding:12px;border-radius:8px}dl{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:16px 0}dt{font-size:14px;color:#b4b7c0}dd{margin:0;font-size:24px;white-space:nowrap;font-variant-numeric:tabular-nums}ul{list-style:none;padding:0;margin:0}li{padding:8px 0;border-top:1px solid #33363f;overflow-wrap:anywhere}time{color:#b4b7c0;margin-right:10px;font-variant-numeric:tabular-nums}</style>
-<h1>Proxy TV</h1>${msg ? '<p class="m" role="status">' + esc(msg) + '</p>' : ''}
-<p class="m" id="v">Lettura dello stato in corso...</p>
-<dl><div><dt>Scaricamento</dt><dd id="d">-</dd></div><div><dt>Film</dt><dd id="f">-</dd></div><div><dt>Scorta</dt><dd id="s">-</dd></div></dl>
-<h2>Ultimi eventi</h2><ul id="e"><li>Nessun problema registrato.</li></ul>
-<h2>Configurazione</h2>
-<p>${conf.addons.length ? 'Add-on configurati: <b>' + conf.addons.map(a => esc(a.name)).join(', ') + '</b>' : 'Nessun add-on configurato.'}</p>
-<form method="post" action="/config"><label for="u">Incollare l'indirizzo dell'add-on (finisce con manifest.json). Se sono più di uno, scriverne uno per riga. L'elenco sostituisce quello attuale.</label>
-<textarea id="u" name="u" autocomplete="off" spellcheck="false"></textarea><button>Salva</button></form>
-<p>Gli indirizzi restano sulla TV e non vengono mostrati qui.</p>
-<script>
-var $=function(i){return document.getElementById(i)};
-function read(){fetch('/stato').then(function(r){return r.json()}).then(function(x){
-var sec=x.scorta_s===null?'':x.scorta_s+' s';
-$('v').textContent=!x.film?'Nessun film in corso.':x.piena?'Tutto bene: la scorta è piena.':x.film_mbps<2?'Film in pausa o in avvio.':x.scorta_s<3?'La sorgente non tiene il passo: il film può fermarsi.':'Film in corso, la scorta si sta riempiendo.';
-$('d').textContent=x.film?x.scarica_mbps+' Mbps':'-';$('f').textContent=x.film?x.film_mbps+' Mbps':'-';$('s').textContent=x.film?(sec||x.scorta_mb+' MB'):'-';
-if(x.ultimi.length){$('e').textContent='';x.ultimi.forEach(function(o){var l=document.createElement('li'),t=document.createElement('time');t.textContent=new Date(o.t).toLocaleTimeString('it');l.appendChild(t);l.appendChild(document.createTextNode(o.testo.charAt(0).toUpperCase()+o.testo.slice(1)));$('e').appendChild(l)})}
-}).catch(function(){$('v').textContent='Proxy TV non risponde: la TV è spenta oppure in riavvio.'})}
-read();setInterval(function(){if(!document.hidden)read()},2000);
-</script></html>`;
+  const v = {
+    VERSIONE: VERSION, APERTO: msg || !conf.addons.length ? ' open' : '',
+    MESSAGGIO: msg ? '<p class="c x" role="status">' + esc(msg) + '</p>' : '',
+    ADDON: conf.addons.length ? 'Add-on configurati: <b>' + conf.addons.map(a => esc(a.name)).join(', ') + '</b>' : 'Nessun add-on configurato.'
+  };
+  return PAGE.replace(/\{\{([A-Z]+)\}\}/g, (x, k) => v[k]);
 }
 
 function configure(body) {
@@ -589,7 +605,7 @@ function handle(req, res) {
   const html = (code, m) => { res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' }); res.end(page(m)); };
   if (!/^(\d+\.){3}\d+$|^localhost$/.test(host)) return send(403, 'text/plain', 'Accesso non consentito');
   if (p === '/' && req.method === 'GET') return html(200);
-  if (p === '/stato') { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(status())); }
+  if (p === '/stato') { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(status(url.parse(req.url, true).query))); }
   if (p === '/config' && req.method === 'POST') {
     if (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host) return send(403, 'text/plain', 'Accesso non consentito');
     let b = ''; req.setEncoding('utf8');
