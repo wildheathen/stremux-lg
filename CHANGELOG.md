@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Added
+
+- Se il link di un film scade del tutto, Proxy TV cerca lo stesso file (stesso nome e stessa dimensione) tra le altre
+  sorgenti e continua da dove era arrivato.
+- Le sorgenti dei server che hanno dato errori negli ultimi 15 minuti vanno in fondo all'elenco, con la scritta
+  "Server instabile".
+- Pagina di stato, dal telefono o dal PC: velocità, scorta e ultimi problemi. Se il film rallenta dice se dipende dalla
+  rete di casa, dalla linea o dalla sorgente.
+
+### Changed
+
+- Quando tutte le connessioni rallentano insieme, Proxy TV aspetta invece di riaprirle di continuo.
+
 ### Fixed
 
 - Il film non si interrompe più quando, a metà visione, il link dell'add-on smette di rispondere: Proxy TV continua con

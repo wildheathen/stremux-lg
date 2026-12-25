@@ -24,6 +24,14 @@ Misure del 25/12/2026 su una LG OLED55BX (webOS 5), con un film da circa 90 Mbps
 Le connessioni parallele non superano i limiti del servizio debrid o della linea: se la velocità totale resta sotto
 quella del film più a lungo della scorta, il film si ferma lo stesso.
 
+Se la sorgente ha problemi:
+
+- continua con l'indirizzo che funziona, anche se il link dell'add-on nel frattempo è scaduto;
+- se non funziona più niente, richiede l'elenco agli add-on e continua con **lo stesso file** da un altro link. Servono
+  nome e dimensione uguali: senza un'altra copia identica il film si ferma;
+- mette in fondo all'elenco le sorgenti dei server che hanno dato errori negli ultimi 15 minuti. Lo impara dai film
+  aperti, senza interrogare le altre sorgenti.
+
 ## Installazione
 
 Serve l'accesso SSH come root (Homebrew Channel). Dal PC, con Git Bash:
@@ -52,12 +60,17 @@ A mano: copiare `tv/server.js` e `tv/start.sh` in `/home/root/tvfast/`, `tv/91-t
 
 - L'indirizzo dell'add-on può contenere la chiave del servizio debrid: resta in `/home/root/tvfast/data/`, leggibile
   solo dal programma, e non compare né nella pagina né nel registro. **Non va mai messo in questo repo.**
-- Add-on e film rispondono solo alla TV stessa. Dalla rete di casa si apre la pagina di configurazione, senza
-  password: chi è collegato alla rete può sostituire l'add-on, ma non leggere quello salvato.
+- Add-on e film rispondono solo alla TV stessa. Dalla rete di casa si apre la pagina di stato e configurazione,
+  senza password: chi è collegato alla rete vede se c'è un film in corso (mai il titolo) e può sostituire l'add-on, ma
+  non leggere quello salvato.
+- Quando un film rallenta, Proxy TV prova a collegarsi al router e a `1.1.1.1` per capire dove sta il problema. Non invia
+  dati.
 - Dopo l'avvio il programma lascia i privilegi di root. Se si chiude per un errore, `start.sh` lo riavvia dopo 3 secondi.
 
 ## Controlli e problemi
 
+- **Pagina di stato**: `http://<indirizzo della TV>:7010`, da un telefono o un PC collegato alla rete di casa. Mostra
+  velocità, scorta e ultimi problemi.
 - Registro: `/tmp/tvfast.log`. Stato, dalla TV: `curl http://127.0.0.1:7010/stats`.
 - "scorta finita per N s" nel registro: la sorgente non è bastata e il film può essersi fermato.
 - "blocco ripreso: lenta" nel registro: una connessione si era fermata ed è stata riaperta.
@@ -67,5 +80,5 @@ A mano: copiare `tv/server.js` e `tv/start.sh` in `/home/root/tvfast/`, `tv/91-t
 
 ## Sviluppo
 
-`node test/test.js` e `node test/guasti.js` provano tutto con un add-on e un server finti. Il codice deve restare compatibile con **Node 8**,
+`node test/test.js`, `node test/guasti.js` e `node test/recupero.js` provano tutto con un add-on e un server finti. Il codice deve restare compatibile con **Node 8**,
 quello della TV, e senza dipendenze.
