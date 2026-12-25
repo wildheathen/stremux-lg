@@ -1,12 +1,21 @@
 // Prova completa con add-on e server finti: node test/test.js (usa le porte 7110-7111).
 const http = require('http'), crypto = require('crypto'), assert = require('assert'), cp = require('child_process'), fs = require('fs'), os = require('os'), path = require('path');
-const data = crypto.randomBytes((+process.env.MB || 40) * 1024 * 1024); let cut = 0, stall = 0, live = 0;
+const data = crypto.randomBytes((+process.env.MB || 40) * 1024 * 1024); let cut = 0, stall = 0, live = 0, asked = 0, dead = false, downUntil = 0, late = 0, first = 0;
 const fake = http.createServer((q, r) => {
   if (q.url === '/a/manifest.json') return r.end(JSON.stringify({ name: 'Finto', resources: [{ name: 'stream', types: ['movie'], idPrefixes: ['tt'] }] }));
   if (q.url.startsWith('/a/stream/')) return r.end(JSON.stringify({ streams: [{ name: 'X', url: 'https://segreto.example/f.mkv', behaviorHints: { filename: 'à b.mkv' } }, { infoHash: 'x' }, { url: 'https://e/x.m3u8' }] }));
   if (q.url === '/r') { r.writeHead(302, { location: '/f' }); return r.end(); }
   const m0 = /bytes=(\d+)/.exec(q.headers.range || ''); if (m0 && +m0[1] >= data.length) { r.writeHead(416, { 'content-range': 'bytes */' + data.length }); return r.end(); }
   const m = /bytes=(\d+)-(\d*)/.exec(q.headers.range || ''), a = m ? +m[1] : 0, b = m && m[2] ? +m[2] : data.length - 1;
+  // link che funziona solo la prima volta; indirizzo finale che smette di funzionare; sorgente ferma per qualche secondo
+  if (q.url === '/once') { r.writeHead(asked++ ? 404 : 302, asked > 1 ? {} : { location: '/f' }); return r.end(); }
+  if (q.url === '/moves') { r.writeHead(302, { location: dead ? '/f' : '/old' }); return r.end(); }
+  if (q.url === '/old' && (dead = dead || +(/=(\d+)/.exec(q.headers.range) || [])[1] > 5e6)) { r.writeHead(404); return r.end(); }
+  if (q.url === '/late' && !late++) return setTimeout(() => { r.writeHead(302, { location: '/late' }); r.end(); }, 3000);
+  if (q.url === '/first' && ++first === 1) { r.writeHead(500); return r.end(); }
+  if (q.url === '/first' && first === 2) { r.writeHead(200, { 'content-length': data.length }); return r.write(data.slice(0, 1e5)); }
+  if (q.url === '/down') { if (!downUntil && +(/=(\d+)/.exec(q.headers.range) || [])[1] > 5e6) downUntil = Date.now() + 8000; }
+  if (Date.now() < downUntil) { r.writeHead(503); return r.end(); }
   if (q.url === '/n') { r.writeHead(200, { 'content-length': data.length }); return r.end(data); }
   if (stall-- > 0) { r.writeHead(206, { 'content-length': b - a + 1, 'content-range': `bytes ${a}-${b}/${data.length}` }); return r.write(data.slice(a, a + 1e5)); }
   r.writeHead(m ? 206 : 200, Object.assign({ 'content-length': b - a + 1, 'accept-ranges': 'bytes' }, m ? { 'content-range': `bytes ${a}-${b}/${data.length}` } : {}));
@@ -18,7 +27,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tvf'));
 if (process.getuid && process.getuid() === 0) fs.chownSync(dir, 99, 99);
 const get = (p, o, body) => new Promise((ok, ko) => { const q = http.request(Object.assign({ host: '127.0.0.1', port: 7110, path: p, agent: false }, o), r => { const c = []; r.on('data', d => c.push(d)); r.on('end', () => ok({ s: r.statusCode, h: r.headers, b: Buffer.concat(c) })); r.on('aborted', () => ko(new Error('aborted'))); }); q.on('error', ko); q.end(body); });
 const wait = t => new Promise(r => setTimeout(r, t));
-const srv = cp.spawn(process.execPath, [path.join(__dirname, '..', 'tv', 'server.js')], { env: Object.assign({}, process.env, { TVFAST_PORT: 7110, TVFAST_DATA: dir, TVFAST_TEST: '1' }) });
+const srv = cp.spawn(process.execPath, [path.join(__dirname, '..', 'tv', 'server.js')], { env: Object.assign({}, process.env, { TVFAST_PORT: 7110, TVFAST_DATA: dir, TVFAST_TEST: '1', TVFAST_IDLE: '5000' }) });
 let out = ''; srv.stdout.on('data', d => out += d); srv.stderr.on('data', d => out += d);
 (async () => {
   for (let i = 0; i < 40; i++) { await wait(500); if (await get('/').then(() => true, () => false)) break; }
@@ -38,6 +47,13 @@ let out = ''; srv.stdout.on('data', d => out += d); srv.stderr.on('data', d => o
   r = await get(f, { headers: { range: 'bytes=1000-5000999' } }); assert(r.s === 206 && r.b.equals(data.slice(1000, 5001000)), 'intervallo');
   cut = 3; r = await get(f, { headers: { range: 'bytes=777-' } }); assert(r.b.equals(data.slice(777)), 'ripresa dopo 3 cadute');
   stall = 2; let t0 = Date.now(); r = await get(f, { headers: { range: 'bytes=5-' } }); assert(r.b.equals(data.slice(5)), 'connessioni ferme'); console.log('ripresa da 2 connessioni ferme:', Date.now() - t0, 'ms');
+  const once = link('http://127.0.0.1:7111/once');
+  r = await get(once); assert(r.b.equals(data), 'link valido una volta sola');
+  cut = 4; r = await get(once); assert(r.b.equals(data) && asked === 1, 'indirizzo buono cambiato senza motivo');
+  r = await get(link('http://127.0.0.1:7111/moves')); assert(dead && r.b.equals(data), 'indirizzo finale morto a meta');
+  const [slow, stuck] = await Promise.all([get(link('http://127.0.0.1:7111/late')), get(link('http://127.0.0.1:7111/first'))]);
+  assert(slow.b.equals(data) && late > 3, 'link lento: deve usare piu connessioni'); assert(stuck.b.equals(data), 'connessione singola ferma');
+  t0 = Date.now(); r = await get(link('http://127.0.0.1:7111/down')); assert(r.b.equals(data), 'sorgente in errore per 8 secondi'); console.log('ripresa dopo 8 s di errori:', Date.now() - t0, 'ms');
   r = await get(link('http://127.0.0.1:7111/n')); assert(r.s === 200 && r.b.equals(data), 'server senza intervalli');
   r = await get(f, { headers: { range: 'bytes=99999999-' } }); console.log('oltre la fine:', r.s);
   r = await get(f, { headers: { range: 'bytes=0-0' } }); assert(r.s === 206 && r.b.length === 1 && r.h['content-range'] === 'bytes 0-0/' + data.length, 'un byte');
