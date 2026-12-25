@@ -13,7 +13,7 @@ const PORT = +process.env.TVFAST_PORT || 7010;
 const DATA = process.env.TVFAST_DATA || path.join(__dirname, 'data');
 const TEST = process.env.TVFAST_TEST === '1'; // ammette add-on in http, solo per le prove
 const BUFFER = 12 * 1024 * 1024;  // per lato: fino a circa 24 MB di anticipo per connessione
-const IDLE = 20000, MAX_RETRY = 6, REDIRECT_TTL = 20 * 60 * 1000;
+const IDLE = +process.env.TVFAST_IDLE || 20000, MAX_RETRY = 6;
 const CONF = path.join(DATA, 'config.json');
 
 let conf = { addons: [], key: '' };
@@ -101,32 +101,58 @@ function manifest() {
 }
 
 // ---- proxy ----
-const finals = new Map(); // link dell'add-on -> { u: indirizzo finale, t }
+// Indirizzo finale di ogni film: { u, bad, fails, asked }. Finche' funziona non si cambia: il link dell'add-on puo'
+// smettere di rispondere (404) a film iniziato, mentre l'indirizzo finale resta buono.
+const finals = new Map();
+const ASK_MS = 3000; // con piu' connessioni in errore, il link si richiede al massimo ogni 3 secondi
+
+function suspect(link) { // chiamata quando una connessione si chiude senza aver dato niente
+  const c = finals.get(link);
+  if (c && ++c.fails >= 2) c.bad = true;
+}
+function healthy(link) { const c = finals.get(link); if (c) c.fails = 0; }
 
 function openUp(link, method, headers, state, cb) { // segue i rimandi e riusa l'indirizzo finale
-  const c = finals.get(link), cached = c && Date.now() - c.t < REDIRECT_TTL;
-  let hops = 0;
-  const go = target => {
+  const c = finals.get(link);
+  let triedOld = false, triedLink = false;
+  const mayAsk = () => !triedLink && (!c || Date.now() - c.asked > ASK_MS);
+  const go = (target, old, hops) => {
     if (state.closed) return;
+    if (old) triedOld = true; else triedLink = true;
     let answered = false;
+    const failed = (e, res) => { // si prova l'altra strada, se resta
+      if (state.closed) { if (res) res.destroy(); return; }
+      const next = old ? (c.bad = true, mayAsk() && askLink) : (c && !triedOld && (() => {
+        log('link del film non riuscito, si continua con l\'indirizzo precedente: ' + (e ? why(e) : 'stato ' + res.statusCode));
+        go(c.u, true, 0);
+      }));
+      if (!next) return cb(e, res);
+      if (res) res.resume();
+      next();
+    };
     state.req = request(target, method, headers, (e, res) => {
       if (answered) return; answered = true;
-      if (e) return cb(e);
+      if (e) return old ? cb(e) : failed(e);
       const s = res.statusCode;
       if (s >= 300 && s < 400 && res.headers.location) {
         res.resume();
-        if (++hops > 6) return cb(new Error('troppi rimandi'));
-        return go(url.resolve(target, res.headers.location));
+        if (hops >= 6) return cb(new Error('troppi rimandi'));
+        return go(url.resolve(target, res.headers.location), old, hops + 1);
       }
-      if (cached && s >= 400 && s !== 416 && hops === 0) { // indirizzo scaduto: si riparte dal link
-        res.resume(); finals.delete(link);
-        return openUp(link, method, headers, state, cb);
+      if (s >= 400 && s !== 416) return failed(null, res);
+      if (s < 300) {
+        if (old) c.bad = false;
+        else {
+          if (finals.size > 200) finals.delete(finals.keys().next().value);
+          if (c) log('indirizzo del film rinnovato');
+          finals.set(link, { u: target, bad: false, fails: 0, asked: 0 });
+        }
       }
-      if (s < 300) { if (finals.size > 200) finals.clear(); finals.set(link, { u: target, t: cached ? c.t : Date.now() }); }
       cb(null, res);
     }, state.agents);
   };
-  go(cached ? c.u : link);
+  const askLink = () => { if (c) c.asked = Date.now(); go(link, false, 0); };
+  if (!c || (c.bad && mayAsk())) askLink(); else go(c.u, true, 0);
 }
 
 function proxy(req, res, item) {
@@ -135,7 +161,7 @@ function proxy(req, res, item) {
   const base = Object.assign({ 'User-Agent': req.headers['user-agent'] || 'Stremio', Accept: '*/*' }, extra);
   const state = { closed: false, req: null, up: null };
   const buf = new PassThrough({ highWaterMark: BUFFER });
-  let sent = 0, expected = null, start = 0, etag = '', retries = 0, headed = false, timer = null;
+  let sent = 0, before = 0, expected = null, start = 0, etag = '', retries = 0, headed = false, timer = null;
   stats.open++; stats.total++;
 
   const finish = () => {
@@ -151,6 +177,8 @@ function proxy(req, res, item) {
 
   const again = reason => {
     if (state.closed) return;
+    if (sent === before) suspect(item.u); else healthy(item.u);
+    before = sent;
     if (retries++ >= MAX_RETRY || reason === 'certificato non valido') {
       stats.errors++; log('sorgente persa: ' + reason);
       if (!headed) { res.writeHead(502); res.end(); } else res.destroy();
@@ -203,7 +231,7 @@ function proxy(req, res, item) {
       up.on('close', () => lost('chiusa'));
       // il tempo massimo di inattivita' vale solo se siamo noi ad aspettare la sorgente
       up.socket.removeAllListeners('timeout');
-      up.setTimeout(IDLE, () => { if (!up.isPaused()) up.destroy(); });
+      up.socket.setTimeout(IDLE, () => { if (!up.isPaused()) up.destroy(); }); // su 'up' l'evento non arriva mai
     });
   }
   pull();
@@ -213,7 +241,7 @@ function proxy(req, res, item) {
 // Una connessione sola verso il debrid ogni tanto crolla per qualche secondo: qui il film si scarica a blocchi
 // su piu' connessioni e quella che si ferma viene riaperta. I blocchi sono riusati, cosi' la memoria resta fissa.
 const SEG = 4 * 1024 * 1024, POOL = +process.env.TVFAST_POOL || 24, CONNS = 3, PIECE = 256 * 1024;
-const SLOW_MS = 2000, SLOW_BYTES = 512 * 1024, MAX_BAD = 20;
+const SLOW_MS = 2000, SLOW_BYTES = 512 * 1024, GIVE_UP_MS = 60000, RAISE = 8;
 const pool = { free: [], used: 0 }, clients = new Set();
 function take(held) {
   if (held >= 4 && pool.used >= POOL) return null; // ogni richiesta ha comunque 4 blocchi garantiti
@@ -234,8 +262,8 @@ function multi(req, res, item) {
   const opt = { keepAlive: true, maxSockets: CONNS + 2 };
   const agents = { 'http:': new http.Agent(opt), 'https:': new https.Agent(opt) };
   const segs = []; // blocchi in ordine; il primo e' quello che il lettore sta ricevendo
-  let next = +range[1], end = range[2] ? +range[2] : Infinity, total = 0, etag = '';
-  let active = 0, conns = 1, held = 0, bad = 0, waiting = 0, headed = false, closed = false;
+  let next = +range[1], end = range[2] ? +range[2] : Infinity, total = 0;
+  let active = 0, conns = 1, held = 0, failSince = 0, good = 0, waiting = 0, headed = false, closed = false;
 
   const drop = c => { c.closed = true; if (c.up) c.up.destroy(); if (c.req) c.req.abort(); };
   const cleanup = () => {
@@ -263,9 +291,11 @@ function multi(req, res, item) {
   function retry(s, c, reason) {
     if (closed || s.conn !== c) return;
     drop(c); s.conn = null;
-    if (!headed) { cleanup(); return proxy(req, res, item); } // la strada a connessione singola gestisce anche gli errori
-    if (++bad > MAX_BAD) { stats.errors++; log('sorgente persa: ' + reason); return res.destroy(); }
-    if (/^stato 4/.test(reason) && conns > 1) conns--; // il servizio non gradisce tante connessioni
+    if (!headed) { log('film su una sola connessione: ' + reason); cleanup(); return proxy(req, res, item); } // la strada a connessione singola gestisce anche gli errori
+    if (s.got === c.start) suspect(item.u);
+    if (!failSince) failSince = Date.now(); // ci si arrende solo dopo un minuto senza ricevere niente
+    if (Date.now() - failSince > GIVE_UP_MS) { stats.errors++; log('sorgente persa: ' + reason); return res.destroy(); }
+    if (reason === 'stato 429') { good = 0; if (conns > 1) conns--; } // il servizio non gradisce tante connessioni
     stats.retries++; s.tries++;
     log('blocco ripreso: ' + reason);
     s.timer = setTimeout(() => fetch(s), reason === 'lenta' ? 0 : Math.min(200 * s.tries, 1500));
@@ -273,7 +303,7 @@ function multi(req, res, item) {
 
   function fetch(s) {
     if (closed) return;
-    const c = { closed: false, req: null, up: null, agents, t: Date.now(), mark: s.got };
+    const c = { closed: false, req: null, up: null, agents, t: Date.now(), mark: s.got, start: s.got };
     s.conn = c;
     const h = Object.assign({}, base, { Range: 'bytes=' + (s.from + s.got) + '-' + (s.from + s.len - 1) });
     openUp(item.u, 'GET', h, c, (e, up) => {
@@ -283,7 +313,7 @@ function multi(req, res, item) {
       const cr = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(up.headers['content-range'] || '');
       if (up.statusCode !== 206 || !cr || +cr[1] !== s.from + s.got) return retry(s, c, 'stato ' + up.statusCode);
       if (!headed) {
-        total = +cr[3]; end = Math.min(end, total - 1); etag = up.headers.etag || '';
+        total = +cr[3]; end = Math.min(end, total - 1);
         s.len = +cr[2] - s.from + 1; next = s.from + s.len;
         headed = true; stats.open++; stats.total++;
         const out = { 'Content-Length': end - s.from + 1, 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*', Connection: 'close' };
@@ -291,13 +321,17 @@ function multi(req, res, item) {
         if (req.headers.range) out['Content-Range'] = 'bytes ' + s.from + '-' + end + '/' + total;
         res.writeHead(req.headers.range ? 206 : 200, out);
         conns = CONNS; schedule();
-      } else if (+cr[3] !== total || (etag && up.headers.etag && up.headers.etag !== etag)) return retry(s, c, 'file cambiato');
+      } else if (+cr[3] !== total) return retry(s, c, 'file cambiato');
       up.on('data', d => {
         if (closed || s.conn !== c) return;
         const n = Math.min(d.length, s.len - s.got);
         d.copy(s.buf, s.got, 0, n);
-        s.got += n; stats.bytes += n;
-        if (s.got >= s.len) { s.conn = null; bad = 0; active--; schedule(); }
+        s.got += n; stats.bytes += n; failSince = 0;
+        if (s.got >= s.len) {
+          s.conn = null; active--; healthy(item.u);
+          if (++good >= RAISE && conns < CONNS) { good = 0; conns++; }
+          schedule();
+        }
         pump();
       });
       const lost = reason => () => retry(s, c, reason);
@@ -327,6 +361,7 @@ function multi(req, res, item) {
     const now = Date.now();
     segs.forEach(s => {
       const c = s.conn;
+      if (c && !headed) { if (now - c.t > IDLE) retry(s, c, 'nessuna risposta'); return; } // all'avvio il link puo' essere lento
       if (!c || now - c.t < SLOW_MS * Math.min(1 + s.tries, 5)) return;
       if (s.got - c.mark < SLOW_BYTES) return retry(s, c, 'lenta');
       c.t = now; c.mark = s.got;
