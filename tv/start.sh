@@ -21,7 +21,7 @@ if [ "$1" = ciclo ]; then
 fi
 
 P=$(cat "$RUN.pid" 2>/dev/null)
-if [ -n "$P" ] && tr '\0' ' ' <"/proc/$P/cmdline" 2>/dev/null | grep -q "$DIR/"; then
+if [ -n "$P" ] && [ -r "/proc/$P/cmdline" ] && tr '\0' ' ' 2>/dev/null <"/proc/$P/cmdline" | grep -q "$DIR/"; then
     exit 0
 fi
 mkdir -p "$DIR/data" && chmod 700 "$DIR/data"
