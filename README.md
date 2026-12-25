@@ -54,11 +54,12 @@ A mano: copiare `tv/server.js` e `tv/start.sh` in `/home/root/tvfast/`, `tv/91-t
   solo dal programma, e non compare né nella pagina né nel registro. **Non va mai messo in questo repo.**
 - Add-on e film rispondono solo alla TV stessa. Dalla rete di casa si apre la pagina di configurazione, senza
   password: chi è collegato alla rete può sostituire l'add-on, ma non leggere quello salvato.
-- Dopo l'avvio il programma lascia i privilegi di root.
+- Dopo l'avvio il programma lascia i privilegi di root. Se si chiude per un errore, `start.sh` lo riavvia dopo 3 secondi.
 
 ## Controlli e problemi
 
 - Registro: `/tmp/tvfast.log`. Stato, dalla TV: `curl http://127.0.0.1:7010/stats`.
+- "scorta finita per N s" nel registro: la sorgente non è bastata e il film può essersi fermato.
 - "blocco ripreso: lenta" nel registro: una connessione si era fermata ed è stata riaperta.
 - Le playlist `.m3u8` e i torrent non passano da Proxy TV: usare le sorgenti normali.
 - Rimozione: `kill $(cat /tmp/tvfast.pid); rm /var/lib/webosbrew/init.d/91-tvfast; rm -r /home/root/tvfast`, poi
@@ -66,5 +67,5 @@ A mano: copiare `tv/server.js` e `tv/start.sh` in `/home/root/tvfast/`, `tv/91-t
 
 ## Sviluppo
 
-`node test/test.js` prova tutto con un add-on e un server finti. Il codice deve restare compatibile con **Node 8**,
+`node test/test.js` e `node test/guasti.js` provano tutto con un add-on e un server finti. Il codice deve restare compatibile con **Node 8**,
 quello della TV, e senza dipendenze.

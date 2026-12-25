@@ -17,13 +17,22 @@ const IDLE = +process.env.TVFAST_IDLE || 20000, MAX_RETRY = 6;
 const CONF = path.join(DATA, 'config.json');
 
 let conf = { addons: [], key: '' };
-try { conf = Object.assign(conf, JSON.parse(fs.readFileSync(CONF, 'utf8'))); } catch (e) { /* prima volta */ }
-function save() { fs.writeFileSync(CONF + '.tmp', JSON.stringify(conf), { mode: 0o600 }); fs.renameSync(CONF + '.tmp', CONF); }
+try { conf = Object.assign(conf, JSON.parse(fs.readFileSync(CONF, 'utf8'))); } catch (e) {
+  if (e.code !== 'ENOENT') { // file rovinato: si tiene da parte, non si sovrascrive
+    console.log('configurazione non leggibile, va reinserita');
+    try { fs.renameSync(CONF, CONF + '.rotta'); } catch (x) { /* si prosegue senza */ }
+  }
+}
+function save() { // scritta per intero sul disco prima di sostituire quella vecchia: regge se manca la corrente
+  const f = fs.openSync(CONF + '.tmp', 'w', 0o600);
+  try { fs.writeSync(f, JSON.stringify(conf)); fs.fsyncSync(f); } finally { fs.closeSync(f); }
+  fs.renameSync(CONF + '.tmp', CONF);
+}
 if (!conf.key) { conf.key = crypto.randomBytes(32).toString('hex'); save(); }
 
 const stats = { open: 0, total: 0, bytes: 0, retries: 0, errors: 0 };
 // i messaggi di errore di Node possono contenere il nome del server: si tiene solo il codice
-function why(e) { return e.code || (/certificate|altnames/i.test(e.message) ? 'certificato non valido' : /^stato \d+$|^troppi|^risposta|^un add-on/.test(e.message) ? e.message : 'errore di rete'); }
+function why(e) { return e.code || (/certificate|altnames/i.test(e.message) ? 'certificato non valido' : /^stato \d+$|^troppi|^richiesta|^risposta|^un add-on/.test(e.message) ? e.message : 'errore di rete'); }
 function log(msg) { console.log(new Date().toISOString() + ' ' + msg); }
 
 const CA = (() => { // il Node della TV e' del 2018: si usano i certificati di sistema, piu' recenti
@@ -34,6 +43,10 @@ const CA = (() => { // il Node della TV e' del 2018: si usano i certificati di s
 const secure = require('tls').createSecureContext({ ca: CA, ecdhCurve: 'auto' });
 
 function request(target, method, headers, cb, agents) {
+  try { return send(target, method, headers, cb, agents); }
+  catch (e) { process.nextTick(cb, new Error('richiesta non valida')); return { abort() {} }; }
+}
+function send(target, method, headers, cb, agents) {
   const u = url.parse(target), mod = u.protocol === 'https:' ? https : http;
   const o = { method, host: u.hostname, port: u.port, path: u.path, headers, agent: agents ? agents[u.protocol] : false };
   if (mod === https) o.secureContext = secure;
@@ -67,24 +80,27 @@ function getJson(target, hops) {
 
 function sign(s) { return crypto.createHmac('sha256', conf.key).update(s).digest('hex').slice(0, 32); }
 
-function rewrite(st, i) {
+function rewrite(st) {
   if (!st || typeof st.url !== 'string' || !/^https:\/\//i.test(st.url)) return null;
   const hints = Object.assign({}, st.behaviorHints);
   const h = (hints.proxyHeaders && hints.proxyHeaders.request) || {};
   delete hints.proxyHeaders;
   if (/\.m3u8(\?|$)/i.test(st.url)) return null; // le playlist hanno indirizzi interni: non passano dal proxy
   const token = Buffer.from(JSON.stringify({ u: st.url, h })).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  const base = String(hints.filename || path.basename(url.parse(st.url).pathname || '') || 'film.mkv');
+  let base = String(hints.filename || path.basename(url.parse(st.url).pathname || '') || 'film.mkv');
+  try { base = encodeURIComponent(Array.from(base).slice(-120).join('')); } catch (e) { base = 'film.mkv'; }
   const out = Object.assign({}, st, { behaviorHints: hints });
-  out.url = 'http://127.0.0.1:' + PORT + '/p/' + sign(token) + '/' + token + '/' + encodeURIComponent(base.slice(-120));
+  out.url = 'http://127.0.0.1:' + PORT + '/p/' + sign(token) + '/' + token + '/' + base;
   out.name = (st.name ? st.name + '\n' : '') + 'Proxy TV';
   return out;
 }
 
+function safeRewrite(st) { try { return rewrite(st); } catch (e) { stats.errors++; return null; } } // una voce rovinata non toglie le altre
+
 function streams(rest) {
   return Promise.all(conf.addons.map(a => getJson(a.base + '/stream/' + rest).then(d => (d && d.streams) || [], e => {
     stats.errors++; log('add-on non riuscito: ' + why(e)); return [];
-  }))).then(all => ({ streams: [].concat.apply([], all).map(rewrite).filter(Boolean) }));
+  }))).then(all => ({ streams: [].concat.apply([], all).map(safeRewrite).filter(Boolean) }));
 }
 
 function manifest() {
@@ -260,10 +276,11 @@ function multi(req, res, item) {
   const base = { 'User-Agent': req.headers['user-agent'] || 'Stremio', Accept: '*/*' };
   Object.keys(item.h || {}).forEach(k => { if (!/^(host|range|connection)$/i.test(k)) base[k] = String(item.h[k]); });
   const opt = { keepAlive: true, maxSockets: CONNS + 2 };
+  if (range[2] && +range[2] < +range[1]) { res.writeHead(416); return res.end(); }
   const agents = { 'http:': new http.Agent(opt), 'https:': new https.Agent(opt) };
   const segs = []; // blocchi in ordine; il primo e' quello che il lettore sta ricevendo
   let next = +range[1], end = range[2] ? +range[2] : Infinity, total = 0;
-  let active = 0, conns = 1, held = 0, failSince = 0, good = 0, waiting = 0, headed = false, closed = false;
+  let active = 0, conns = 1, held = 0, failSince = 0, good = 0, usual = 0, emptyAt = 0, waiting = 0, headed = false, closed = false;
 
   const drop = c => { c.closed = true; if (c.up) c.up.destroy(); if (c.req) c.req.abort(); };
   const cleanup = () => {
@@ -290,7 +307,7 @@ function multi(req, res, item) {
 
   function retry(s, c, reason) {
     if (closed || s.conn !== c) return;
-    drop(c); s.conn = null;
+    s.conn = null; drop(c);
     if (!headed) { log('film su una sola connessione: ' + reason); cleanup(); return proxy(req, res, item); } // la strada a connessione singola gestisce anche gli errori
     if (s.got === c.start) suspect(item.u);
     if (!failSince) failSince = Date.now(); // ci si arrende solo dopo un minuto senza ricevere niente
@@ -303,7 +320,7 @@ function multi(req, res, item) {
 
   function fetch(s) {
     if (closed) return;
-    const c = { closed: false, req: null, up: null, agents, t: Date.now(), mark: s.got, start: s.got };
+    const c = { closed: false, req: null, up: null, agents, t: Date.now(), t0: Date.now(), mark: s.got, start: s.got };
     s.conn = c;
     const h = Object.assign({}, base, { Range: 'bytes=' + (s.from + s.got) + '-' + (s.from + s.len - 1) });
     openUp(item.u, 'GET', h, c, (e, up) => {
@@ -314,7 +331,7 @@ function multi(req, res, item) {
       if (up.statusCode !== 206 || !cr || +cr[1] !== s.from + s.got) return retry(s, c, 'stato ' + up.statusCode);
       if (!headed) {
         total = +cr[3]; end = Math.min(end, total - 1);
-        s.len = +cr[2] - s.from + 1; next = s.from + s.len;
+        s.len = Math.min(s.len, +cr[2] - s.from + 1); next = s.from + s.len;
         headed = true; stats.open++; stats.total++;
         const out = { 'Content-Length': end - s.from + 1, 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*', Connection: 'close' };
         ['content-type', 'last-modified', 'etag'].forEach(k => { if (up.headers[k]) out[k] = up.headers[k]; });
@@ -329,6 +346,9 @@ function multi(req, res, item) {
         s.got += n; stats.bytes += n; failSince = 0;
         if (s.got >= s.len) {
           s.conn = null; active--; healthy(item.u);
+          if (+cr[2] >= s.from + s.len) drop(c); // il server manda piu' del richiesto
+          const speed = (s.got - c.start) / Math.max(1, Date.now() - c.t0);
+          usual = usual ? usual * 0.8 + speed * 0.2 : speed;
           if (++good >= RAISE && conns < CONNS) { good = 0; conns++; }
           schedule();
         }
@@ -342,18 +362,23 @@ function multi(req, res, item) {
   function pump() {
     while (!closed && segs.length && waiting < 4 * PIECE) {
       const s = segs[0], n = Math.min(s.got - s.sent, PIECE);
-      if (n <= 0) return;
+      if (n <= 0) { if (!waiting && !emptyAt) emptyAt = Date.now(); return; }
+      if (emptyAt) { // resta traccia di quando il lettore ha dovuto aspettare
+        const ms = Date.now() - emptyAt; emptyAt = 0;
+        if (s.from + s.sent > +range[1] && ms > 1000) log('scorta finita per ' + (ms / 1000).toFixed(1) + ' s');
+      }
       const last = s.sent + n >= s.len;
       const piece = s.buf.slice(s.sent, s.sent + n);
       s.sent += n; waiting += n;
       if (last) { segs.shift(); leaving.add(s); }
-      res.write(piece, () => {
+      res.write(piece, err => {
+        if (err || closed) return; // alla chiusura ci pensa cleanup()
         waiting -= n; s.acked += n;
-        if (closed) return;
         if (s.acked >= s.len) { leaving.delete(s); give(s.buf); s.buf = null; held--; clients.forEach(x => x.schedule()); }
+        // si chiude solo a dati spediti: Node 8 segnala 'finish' subito e i blocchi verrebbero riusati troppo presto
+        if (!segs.length && !leaving.size && next > end) return res.end();
         pump();
       });
-      if (last && !segs.length && next > end) res.end();
     }
   }
 
@@ -362,6 +387,8 @@ function multi(req, res, item) {
     segs.forEach(s => {
       const c = s.conn;
       if (c && !headed) { if (now - c.t > IDLE) retry(s, c, 'nessuna risposta'); return; } // all'avvio il link puo' essere lento
+      // il blocco che il lettore aspetta non puo' andare molto piu' piano degli altri: si riapre prima
+      if (c && s === segs[0] && s.tries < 4 && now - c.t0 > 1500 && (s.got - c.start) / (now - c.t0) < usual / 4) return retry(s, c, 'lenta');
       if (!c || now - c.t < SLOW_MS * Math.min(1 + s.tries, 5)) return;
       if (s.got - c.mark < SLOW_BYTES) return retry(s, c, 'lenta');
       c.t = now; c.mark = s.got;
@@ -385,7 +412,7 @@ function page(msg) {
 }
 
 function configure(body) {
-  const list = (require('querystring').parse(body).u || '').split(/\s+/).filter(Boolean).slice(0, 5)
+  const list = [].concat(require('querystring').parse(body).u || '').join('\n').split(/\s+/).filter(Boolean).slice(0, 5)
     .map(u => u.replace(/^stremio:\/\//i, 'https://'));
   if (!list.length) return Promise.resolve('Nessun indirizzo inserito: non è cambiato nulla.');
   if (list.some(u => !(TEST ? /^https?:\/\/\S+\/manifest\.json$/i : /^https:\/\/\S+\/manifest\.json$/i).test(u)))
@@ -398,8 +425,8 @@ function configure(body) {
     .catch(e => 'Non salvato: ' + why(e) + '.');
 }
 
-const server = http.createServer((req, res) => {
-  const p = url.parse(req.url).pathname, from = req.socket.remoteAddress.replace('::ffff:', '');
+function handle(req, res) {
+  const p = url.parse(req.url).pathname, from = (req.socket.remoteAddress || '').replace('::ffff:', '');
   const host = (req.headers.host || '').replace(/:\d+$/, '');
   const local = from === '127.0.0.1' || from === '::1';
   const send = (code, type, body) => { res.writeHead(code, { 'Content-Type': type + '; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' }); res.end(body); };
@@ -410,7 +437,7 @@ const server = http.createServer((req, res) => {
     if (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host) return send(403, 'text/plain', 'Accesso non consentito');
     let b = ''; req.setEncoding('utf8');
     req.on('data', d => { b += d; if (b.length > 65536) req.destroy(); });
-    return req.on('end', () => configure(b).then(m => html(200, m)));
+    return req.on('end', () => Promise.resolve(b).then(configure).then(m => html(200, m)).catch(() => html(500, 'Non salvato: errore interno.')));
   }
   if (!local) return send(403, 'text/plain', 'Accesso consentito solo dalla TV');
   if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }); return res.end(); }
@@ -424,9 +451,20 @@ const server = http.createServer((req, res) => {
     return multi(req, res, JSON.parse(Buffer.from(m[2], 'base64').toString()));
   }
   send(404, 'text/plain', 'Non trovato');
+}
+const server = http.createServer((req, res) => {
+  try { handle(req, res); } catch (e) {
+    stats.errors++; log('richiesta non valida');
+    if (!res.headersSent) res.writeHead(400);
+    res.end();
+  }
+});
+process.on('uncaughtException', e => { // start.sh lo fa ripartire; niente messaggio, puo' contenere indirizzi
+  log('chiuso per un errore: ' + (e.code || e.name) + ' ' + String(e.stack).split('\n').filter(x => /^\s+at /.test(x)).slice(0, 3).map(x => (/[\w-]+\.js:\d+/.exec(x) || [''])[0]).join(' '));
+  process.exit(1);
 });
 server.timeout = 0; // una pausa lunga del film non deve chiudere la connessione
 server.listen(PORT, '0.0.0.0', () => {
-  if (process.getuid && process.getuid() === 0) { process.setgid(99); process.setuid(99); } // da qui in poi senza privilegi
+  if (process.getuid && process.getuid() === 0) { process.setgroups([]); process.setgid(99); process.setuid(99); } // da qui in poi senza privilegi
   log('in ascolto sulla porta ' + PORT);
 });
