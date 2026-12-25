@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-26
+
 ### Added
 
 - Se il link di un film scade del tutto, Proxy TV cerca lo stesso file (stesso nome e stessa dimensione) tra le altre
