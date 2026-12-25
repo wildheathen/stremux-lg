@@ -1,4 +1,3 @@
 #!/bin/sh
-# Homebrew Channel init.d: avvia l'add-on "Proxy TV" per Stremio (porta 7010).
-# Rimozione: kill $(cat /tmp/tvfast.pid); rm /var/lib/webosbrew/init.d/91-tvfast; rm -r /home/root/tvfast
+# Homebrew Channel start-up hook: starts the "Proxy TV" add-on for Stremio (port 7010). To remove it: install.sh remove
 /home/root/tvfast/start.sh

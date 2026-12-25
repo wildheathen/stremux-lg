@@ -1,86 +1,132 @@
 # Proxy TV
 
-Add-on per Stremio che gira **direttamente su una TV LG** con webOS e accesso root. Serve a vedere senza blocchi i
-film molto pesanti (remux 4K da 80-100 GB) presi da un servizio debrid.
+Heavy 4K files stutter in Stremio on your LG TV, but the same link is fine on a PC? This add-on fixes that **on the TV
+itself**: no PC, NAS or box that has to stay on.
 
-## Perché serve
+![Status page with the film position, the buffer and the speed](docs/status.png)
 
-L'app di Stremio passa il link `https` al lettore della TV, che scarica e decifra tutto con un solo core.
-Misure del 25/12/2026 su una LG OLED55BX (webOS 5), con un film da circa 90 Mbps:
+**You need**
 
-| | Risultato |
+- an LG TV with webOS, **rooted**, with [Homebrew Channel](https://www.webosbrew.org) and its SSH server turned on;
+- Node 8 or later on the TV (the installer checks it);
+- the official Stremio app and an add-on that gives direct `https` links, for example through a debrid service. Torrents and
+  `.m3u8` playlists do not go through Proxy TV.
+
+> Tested so far on **one TV only**: an LG OLED55BX with webOS 5.6. Reports from other models are welcome.
+
+## Why it is needed
+
+Stremio hands the `https` link to the TV player, which downloads and decrypts everything on a single core. Measured on the
+OLED55BX with a film of about 90 Mbps:
+
+| | Result |
 |---|---|
-| Lettore della TV, `https` diretto | 52-60 Mbps durante il film, che si blocca di continuo |
-| Proxy TV, una connessione | oltre 90 Mbps, ma blocchi quando la sorgente rallenta per qualche secondo |
-| Proxy TV, tre connessioni e scorta | versione attuale |
+| TV player, direct `https` | 52-60 Mbps while playing: it keeps stopping |
+| Proxy TV | 96 Mbps on average over 7 minutes: no stops |
 
-## Come funziona
+It does not make your line or your debrid service faster. If their total speed stays below the bitrate of the film for
+longer than the buffer lasts, the film stops all the same.
 
-1. Proxy TV chiede le sorgenti agli add-on configurati e le ripropone a Stremio con il nome "Proxy TV".
-2. Il link di ogni film punta a `http://127.0.0.1:7010`, cioè alla TV stessa.
-3. Alla riproduzione scarica il film a blocchi da 4 MB su 3 connessioni, li decifra con OpenSSL, li rimette in ordine
-   e li passa al lettore. Tiene fino a 96 MB di scorta (circa 8 secondi a 90 Mbps) e riapre le connessioni ferme.
+## Install
 
-Le connessioni parallele non superano i limiti del servizio debrid o della linea: se la velocità totale resta sotto
-quella del film più a lungo della scorta, il film si ferma lo stesso.
+Everything is done from a PC, in one terminal window. It takes about five minutes.
 
-Se la sorgente ha problemi:
-
-- continua con l'indirizzo che funziona, anche se il link dell'add-on nel frattempo è scaduto;
-- se non funziona più niente, richiede l'elenco agli add-on e continua con **lo stesso file** da un altro link. Servono
-  nome e dimensione uguali: senza un'altra copia identica il film si ferma;
-- mette in fondo all'elenco le sorgenti dei server che hanno dato errori negli ultimi 15 minuti. Lo impara dai film
-  aperti, senza interrogare le altre sorgenti.
-
-## Installazione
-
-Serve l'accesso SSH come root (Homebrew Channel). Dal PC, con Git Bash:
-
-```sh
-./installa.sh root@<indirizzo della TV>
-```
-
-A mano: copiare `tv/server.js`, `tv/pagina.html` e `tv/start.sh` in `/home/root/tvfast/`, `tv/91-tvfast` in
-`/var/lib/webosbrew/init.d/`, rendere eseguibili gli ultimi due e lanciare `/home/root/tvfast/start.sh`.
-
-### Configurazione
-
-1. Aprire `http://<indirizzo della TV>:7010`, incollare l'indirizzo dell'add-on (finisce con `manifest.json`) e salvare.
-2. L'app LG non installa add-on in `http`, quindi va aggiunto dal PC. Aprire un collegamento temporaneo:
+1. Connect to the TV. The `-L` part makes the settings of Proxy TV reachable from your PC, so keep this window open until
+   the last step:
 
    ```sh
-   ssh -N -L 127.0.0.1:7010:127.0.0.1:7010 root@<indirizzo della TV>
+   ssh -L 7010:127.0.0.1:7010 root@<TV address>
    ```
 
-3. Su [Stremio Web](https://web.stremio.com/#/addons), con lo stesso account della TV, aggiungere
-   `http://127.0.0.1:7010/manifest.json`. Poi chiudere il collegamento.
-4. Sulla TV sincronizzare gli add-on e scegliere le sorgenti "Proxy TV".
+2. In that window, install Proxy TV:
 
-## Sicurezza
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/wildheathen/proxy-tv/main/install.sh | sh
+   ```
 
-- L'indirizzo dell'add-on può contenere la chiave del servizio debrid: resta in `/home/root/tvfast/data/`, leggibile
-  solo dal programma, e non compare né nella pagina né nel registro. **Non va mai messo in questo repo.**
-- Add-on e film rispondono solo alla TV stessa. Dalla rete di casa si apre la pagina di stato e configurazione,
-  senza password: chi è collegato alla rete vede se c'è un film in corso e quanto è grande il file (mai il
-  titolo) e può sostituire l'add-on, ma
-  non leggere quello salvato.
-- Quando un film rallenta, Proxy TV prova a collegarsi al router e a `1.1.1.1` per capire dove sta il problema. Non invia
-  dati.
-- Dopo l'avvio il programma lascia i privilegi di root. Se si chiude per un errore, `start.sh` lo riavvia dopo 3 secondi.
+   At the end it shows the address of the status page and an **access code**, which you only need to change the settings
+   later from a phone or another PC.
 
-## Controlli e problemi
+3. On the PC open <http://127.0.0.1:7010>, paste the address of the add-on you already use (it ends with `manifest.json`)
+   and save. If you have more than one, write one per line.
 
-- **Pagina di stato**: `http://<indirizzo della TV>:7010`, da un telefono o un PC collegato alla rete di casa. Mostra
-  a che punto è il film in GB, i grafici di scorta e velocità degli ultimi 10 minuti e gli ultimi problemi. I dati stanno
-  in memoria e ripartono da zero con un altro film.
-- Registro: `/tmp/tvfast.log`. Stato, dalla TV: `curl http://127.0.0.1:7010/stats`.
-- "scorta finita per N s" nel registro: la sorgente non è bastata e il film può essersi fermato.
-- "blocco ripreso: lenta" nel registro: una connessione si era fermata ed è stata riaperta.
-- Le playlist `.m3u8` e i torrent non passano da Proxy TV: usare le sorgenti normali.
-- Rimozione: `kill $(cat /tmp/tvfast.pid); rm /var/lib/webosbrew/init.d/91-tvfast; rm -r /home/root/tvfast`, poi
-  disinstallare l'add-on da Stremio.
+4. On the same page press **Add to Stremio**. Stremio Web opens: sign in with the account you use on the TV and confirm.
+   If the browser asks to access devices on your local network, allow it.
 
-## Sviluppo
+5. Close the terminal. On the TV open Stremio, go to the add-ons and synchronise them if Proxy TV is not there yet.
 
-`node test/test.js`, `node test/guasti.js` e `node test/recupero.js` provano tutto con un add-on e un server finti. Il codice deve restare compatibile con **Node 8**,
-quello della TV, e senza dipendenze.
+From now on choose the sources marked **Proxy TV**. They only work on the TV: on other devices keep using your normal ones.
+
+Your original add-on stays installed, so every source appears twice. You can remove the original from Stremio, but then your
+other devices lose it too.
+
+### Update
+
+Run the command of step 2 again. The settings are kept, and it does nothing if a film is playing.
+
+### Remove
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/wildheathen/proxy-tv/main/install.sh | sh -s remove
+```
+
+Then uninstall the add-on from Stremio.
+
+## Status page
+
+Open `http://<TV address>:7010` from a phone or a PC at home. It shows how far the film is, the buffer and the speed over the
+last 10 minutes, and the latest problems. If the film slows down it says whether the home network, the line or the source is
+to blame. It is in English, or in Italian if your browser is.
+
+## How it works
+
+1. Proxy TV asks your add-ons for their sources and offers them again, with links that point to the TV itself
+   (`http://127.0.0.1:7010`).
+2. When a film starts it downloads it in 4 MB blocks over 3 connections, decrypts it with OpenSSL and hands it to the player
+   in the right order.
+3. It keeps up to 100 MB ready, about 8 seconds at 90 Mbps, and reopens the connections that stall.
+
+If a source breaks:
+
+- it goes on with the address that works, even if the add-on link has expired in the meantime;
+- if nothing works any more, it asks your add-ons again and goes on with **the same file** (same name and size) from another
+  link. Without an identical copy the film stops;
+- sources on servers that failed in the last 15 minutes go last, marked "Unstable server".
+
+## Security
+
+- The address of your add-on can contain the key of your debrid service. It stays on the TV, readable only by Proxy TV, and it
+  never appears on the page or in the log.
+- The add-on and the films only answer the TV itself. From the home network you can open the status page, without a password:
+  it shows whether a film is playing and how big the file is, never its title. Changing the settings needs the access code.
+- After starting, the program gives up root privileges.
+- When a film slows down it tries to connect to your router and to `1.1.1.1`, to find out where the problem is. It sends no
+  data, and there is no telemetry.
+
+## Troubleshooting
+
+- **Saving the add-on fails**: check that the address opens in a browser and ends with `manifest.json`.
+- **Stremio Web cannot add it**: the terminal window of step 1 must be open. Use Chrome, Edge or Firefox.
+- **The sources do not appear on the TV**: check that `http://<TV address>:7010` opens. If it does not, install again.
+- **The film still stops**: look at the latest events on the status page while it happens.
+- The log is `/tmp/tvfast.log` on the TV. It contains no titles or addresses, so you can attach it to an issue.
+
+## Development
+
+No dependencies, and the code must stay compatible with **Node 8**, the one on 2020 TVs. The tests use a fake add-on and a fake
+server:
+
+```sh
+node test/test.js
+node test/faults.js
+node test/recovery.js
+```
+
+To try your changes on the TV: `./install.sh root@<TV address>` copies the files of this folder.
+
+## Notes
+
+Proxy TV provides no content, sources or accounts: it only downloads the links your own add-ons already give you. It is not
+affiliated with Stremio or LG. Rooting and changing your TV is at your own risk.
+
+[MIT licence](LICENSE)

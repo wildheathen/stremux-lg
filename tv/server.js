@@ -1,53 +1,57 @@
 'use strict';
-// tvfast: add-on per Stremio che gira sulla TV LG (Node 8, nessuna dipendenza).
-// Inoltra le richieste agli add-on configurati e riscrive i link https dei film verso un proxy locale:
-// la decifratura la fa Node (OpenSSL, veloce) e il lettore della TV riceve http in chiaro da 127.0.0.1.
-// - Add-on e proxy rispondono solo a 127.0.0.1: i link contengono le chiavi del servizio debrid.
-// - Dalla rete di casa si vede solo la pagina di configurazione, che non mostra mai gli indirizzi salvati.
-// - Nel registro non finiscono mai indirizzi, solo numeri.
+// Stremio add-on that runs on an LG TV (Node 8, no dependencies).
+// It forwards requests to the configured add-ons and rewrites the https links of the films to a local proxy:
+// Node does the decryption (OpenSSL, fast) and the TV player gets plain http from 127.0.0.1.
+// - Add-on and proxy only answer 127.0.0.1: the links contain the keys of the debrid service.
+// - The home network only sees the status and settings page, which never shows the saved addresses.
+// - Addresses never end up in the log, only numbers.
 const http = require('http'), https = require('https'), url = require('url');
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const PassThrough = require('stream').PassThrough;
 
-const VERSION = '1.3.0';
+const NAME = 'Proxy TV', VERSION = '1.3.0';
 const PORT = +process.env.TVFAST_PORT || 7010;
 const DATA = process.env.TVFAST_DATA || path.join(__dirname, 'data');
-const TEST = process.env.TVFAST_TEST === '1'; // ammette add-on in http, solo per le prove
-const BUFFER = 12 * 1024 * 1024;  // per lato: fino a circa 24 MB di anticipo per connessione
+const TEST = process.env.TVFAST_TEST === '1'; // allows http add-ons, for the tests only
+const BUFFER = 12 * 1024 * 1024;  // per side: up to about 24 MB of read-ahead per connection
 const IDLE = +process.env.TVFAST_IDLE || 20000, MAX_RETRY = 6;
 const CONF = path.join(DATA, 'config.json');
 
-let conf = { addons: [], key: '' };
+let conf = { addons: [], key: '', code: '' };
 try { conf = Object.assign(conf, JSON.parse(fs.readFileSync(CONF, 'utf8'))); } catch (e) {
-  if (e.code !== 'ENOENT') { // file rovinato: si tiene da parte, non si sovrascrive
-    console.log('configurazione non leggibile, va reinserita');
-    try { fs.renameSync(CONF, CONF + '.rotta'); } catch (x) { /* si prosegue senza */ }
+  if (e.code !== 'ENOENT') { // damaged file: keep it aside, do not overwrite it
+    console.log('settings not readable, please enter them again');
+    try { fs.renameSync(CONF, CONF + '.broken'); } catch (x) { /* go on without it */ }
   }
 }
-function save() { // scritta per intero sul disco prima di sostituire quella vecchia: regge se manca la corrente
+function save() { // fully written to disk before replacing the old one: survives a power cut
   const f = fs.openSync(CONF + '.tmp', 'w', 0o600);
   try { fs.writeSync(f, JSON.stringify(conf)); fs.fsyncSync(f); } finally { fs.closeSync(f); }
   fs.renameSync(CONF + '.tmp', CONF);
 }
-if (!conf.key) { conf.key = crypto.randomBytes(32).toString('hex'); save(); }
+if (!conf.key || !conf.code) { // key: signs the film links. code: asked to change the settings from the home network
+  conf.key = conf.key || crypto.randomBytes(32).toString('hex');
+  conf.code = String(crypto.randomBytes(4).readUInt32BE(0) % 1e8).padStart(8, '0');
+  save();
+}
 
 const stats = { open: 0, total: 0, bytes: 0, out: 0, retries: 0, errors: 0 };
-// i messaggi di errore di Node possono contenere il nome del server: si tiene solo il codice
-function why(e) { return e.code || (/certificate|altnames/i.test(e.message) ? 'certificato non valido' : /^stato \d+$|^troppi|^richiesta|^risposta|^un add-on/.test(e.message) ? e.message : 'errore di rete'); }
+// Node error messages can contain the server name: keep the code only
+function why(e) { return e.code || (/certificate|altnames/i.test(e.message) ? 'invalid certificate' : /^status \d+$|^too many|^invalid|^answer|^an add-on/.test(e.message) ? e.message : 'network error'); }
 function log(msg) { console.log(new Date().toISOString() + ' ' + msg); }
-const events = []; // ultimi problemi, mostrati nella pagina di stato: mai titoli o indirizzi
-function note(msg) { log(msg); events.unshift({ t: Date.now(), testo: msg }); events.length = Math.min(events.length, 12); }
+const events = []; // latest problems, shown on the status page: never titles or addresses
+function note(msg) { log(msg); events.unshift({ t: Date.now(), text: msg }); events.length = Math.min(events.length, 12); }
 
-const CA = (() => { // il Node della TV e' del 2018: si usano i certificati di sistema, piu' recenti
+const CA = (() => { // the Node on older TVs dates from 2018: use the system certificates, which are newer
   try { return fs.readFileSync('/etc/ssl/certs/ca-certificates.crt', 'utf8').match(/-----BEGIN[\s\S]+?-----END CERTIFICATE-----/g); }
   catch (e) { return undefined; }
 })();
-// 'auto': Node 8 di suo offre solo la curva P-256 e alcuni server la rifiutano (EPROTO)
+// 'auto': Node 8 only offers the P-256 curve by default and some servers refuse it (EPROTO)
 const secure = require('tls').createSecureContext({ ca: CA, ecdhCurve: 'auto' });
 
 function request(target, method, headers, cb, agents) {
   try { return send(target, method, headers, cb, agents); }
-  catch (e) { process.nextTick(cb, new Error('richiesta non valida')); return { abort() {} }; }
+  catch (e) { process.nextTick(cb, new Error('invalid request')); return { abort() {} }; }
 }
 function send(target, method, headers, cb, agents) {
   const u = url.parse(target), mod = u.protocol === 'https:' ? https : http;
@@ -55,7 +59,7 @@ function send(target, method, headers, cb, agents) {
   if (mod === https) o.secureContext = secure;
   const r = mod.request(o, res => cb(null, res));
   r.on('error', e => cb(e));
-  if (!agents) r.setTimeout(IDLE, () => r.abort()); // con piu' connessioni ci pensa il controllo in multi()
+  if (!agents) r.setTimeout(IDLE, () => r.abort()); // with several connections the watchdog in multi() takes care of it
   r.end();
   return r;
 }
@@ -71,12 +75,12 @@ function getJson(target, hops) {
         res.resume();
         return getJson(url.resolve(target, res.headers.location), (hops || 0) + 1).then(v => end(null, v), end);
       }
-      if (res.statusCode !== 200) { res.resume(); return end(new Error('stato ' + res.statusCode)); }
+      if (res.statusCode !== 200) { res.resume(); return end(new Error('status ' + res.statusCode)); }
       let s = ''; res.setEncoding('utf8');
-      res.on('data', d => { s += d; if (s.length > 2e7) res.destroy(new Error('risposta troppo grande')); });
-      res.on('aborted', () => end(new Error('risposta interrotta')));
+      res.on('data', d => { s += d; if (s.length > 2e7) res.destroy(new Error('answer too large')); });
+      res.on('aborted', () => end(new Error('answer cut off')));
       res.on('error', end);
-      res.on('end', () => { try { end(null, JSON.parse(s)); } catch (x) { end(new Error('risposta non valida')); } });
+      res.on('end', () => { try { end(null, JSON.parse(s)); } catch (x) { end(new Error('invalid answer')); } });
     });
   });
 }
@@ -84,7 +88,7 @@ function getJson(target, hops) {
 function sign(s) { return crypto.createHmac('sha256', conf.key).update(s).digest('hex').slice(0, 32); }
 
 const usable = st => !!st && typeof st.url === 'string' && (/^https:\/\//i.test(st.url) || (TEST && /^http:/.test(st.url)))
-  && !/\.m3u8(\?|$)/i.test(st.url); // le playlist hanno indirizzi interni: non passano dal proxy
+  && !/\.m3u8(\?|$)/i.test(st.url); // playlists contain further addresses: they do not go through the proxy
 const headersOf = st => { const p = (st.behaviorHints || {}).proxyHeaders; return (p && p.request) || {}; };
 const hostOf = link => url.parse(link).hostname || '';
 
@@ -98,18 +102,18 @@ function rewrite(st, rest) {
   try { base = encodeURIComponent(Array.from(base).slice(-120).join('')); } catch (e) { base = 'film.mkv'; }
   const out = Object.assign({}, st, { behaviorHints: hints });
   out.url = 'http://127.0.0.1:' + PORT + '/p/' + sign(token) + '/' + token + '/' + base;
-  out.name = (st.name ? st.name + '\n' : '') + 'Proxy TV' + (unstable(st.url) ? '\nServer instabile' : '');
+  out.name = (st.name ? st.name + '\n' : '') + NAME + (unstable(st.url) ? '\nUnstable server' : '');
   return out;
 }
 
-function safeRewrite(st, rest) { try { return rewrite(st, rest); } catch (e) { stats.errors++; return null; } } // una voce rovinata non toglie le altre
+function safeRewrite(st, rest) { try { return rewrite(st, rest); } catch (e) { stats.errors++; return null; } } // one broken entry must not remove the others
 
-function upstream(rest) { // le sorgenti di tutti gli add-on, com'erano
+function upstream(rest) { // the sources of all add-ons, untouched
   return Promise.all(conf.addons.map(a => getJson(a.base + '/stream/' + rest).then(d => (d && d.streams) || [], e => {
-    stats.errors++; note('add-on non riuscito: ' + why(e)); return [];
+    stats.errors++; note('add-on failed: ' + why(e)); return [];
   }))).then(all => [].concat.apply([], all));
 }
-function streams(rest) { // le sorgenti dei server che stanno dando errori vanno in fondo, senza cambiare l'ordine delle altre
+function streams(rest) { // sources on servers that are failing go last, without changing the order of the others
   return upstream(rest).then(all => {
     const good = [], bad = [];
     all.forEach(st => { const x = safeRewrite(st, rest); if (x) (unstable(st.url) ? bad : good).push(x); });
@@ -117,8 +121,8 @@ function streams(rest) { // le sorgenti dei server che stanno dando errori vanno
   });
 }
 
-// Esito delle ultime richieste ai server dei link. Si impara solo dai film aperti: interrogare tutte le sorgenti
-// potrebbe far partire scaricamenti sul servizio debrid.
+// Outcome of the latest requests to the link servers. Learned from opened films only: probing every source
+// could start downloads on the debrid service.
 const servers = new Map(), MEMORY_MS = 15 * 60 * 1000;
 function judge(link, ok) {
   const h = hostOf(link), l = servers.get(h) || [];
@@ -133,8 +137,8 @@ function manifest() {
   const uniq = k => Array.from(new Set([].concat.apply([], conf.addons.map(a => a[k] || []))));
   const types = uniq('types'), ids = uniq('idPrefixes');
   const m = {
-    id: 'local.tvfast', version: VERSION, name: 'Proxy TV',
-    description: 'Le stesse sorgenti degli add-on configurati, scaricate dal proxy locale della TV.',
+    id: 'local.tvfast', version: VERSION, name: NAME,
+    description: 'The same sources as your add-ons, downloaded by a proxy running on the TV.',
     resources: ['stream'], types: types.length ? types : ['movie', 'series'], catalogs: []
   };
   if (ids.length && conf.addons.every(a => (a.idPrefixes || []).length)) m.idPrefixes = ids;
@@ -143,18 +147,18 @@ function manifest() {
 }
 
 // ---- proxy ----
-// Indirizzo finale di ogni film: { u, bad, fails, asked, linkDown }. Finche' funziona non si cambia: il link dell'add-on puo'
-// smettere di rispondere (404) a film iniziato, mentre l'indirizzo finale resta buono.
+// Final address of each film: { u, bad, fails, asked, linkDown }. It is kept as long as it works: the add-on link may stop
+// answering (404) halfway through a film while the final address is still good.
 const finals = new Map();
-const ASK_MS = 3000; // con piu' connessioni in errore, il link si richiede al massimo ogni 3 secondi
+const ASK_MS = 3000; // with several failing connections, the link is asked again at most every 3 seconds
 
-function suspect(link) { // chiamata quando una connessione si chiude senza aver dato niente
+function suspect(link) { // called when a connection closes without having delivered anything
   const c = finals.get(link);
   if (c && ++c.fails >= 2) c.bad = true;
 }
 function healthy(link) { const c = finals.get(link); if (c) c.fails = 0; }
 
-function openUp(link, method, headers, state, cb) { // segue i rimandi e riusa l'indirizzo finale
+function openUp(link, method, headers, state, cb) { // follows redirects and reuses the final address
   const c = finals.get(link);
   let triedOld = false, triedLink = false;
   const mayAsk = () => !triedLink && (!c || Date.now() - c.asked > ASK_MS);
@@ -162,15 +166,15 @@ function openUp(link, method, headers, state, cb) { // segue i rimandi e riusa l
     if (state.closed) return;
     if (old) triedOld = true; else triedLink = true;
     let answered = false;
-    const failed = (e, res) => { // si prova l'altra strada, se resta
+    const failed = (e, res) => { // try the other way, if there is one left
       if (state.closed) { if (res) res.destroy(); return; }
       if (!old) {
         if (c) c.linkDown = true;
-        // un 404 riguarda il singolo file, non il server; senza rete la colpa non e' del server
+        // a 404 is about the single file, not the server; without a network the server is not to blame
         if (e ? !/^(EAI_AGAIN|ENETUNREACH|ENETDOWN|EHOSTUNREACH)$/.test(e.code) : res.statusCode >= 500) judge(link, false);
       }
       const next = old ? (c.bad = true, mayAsk() && askLink) : (c && !triedOld && (() => {
-        note('link del film non riuscito, si continua con l\'indirizzo precedente: ' + (e ? why(e) : 'stato ' + res.statusCode));
+        note('film link failed, going on with the previous address: ' + (e ? why(e) : 'status ' + res.statusCode));
         go(c.u, true, 0);
       }));
       if (!next) return cb(e, res);
@@ -183,7 +187,7 @@ function openUp(link, method, headers, state, cb) { // segue i rimandi e riusa l
       const s = res.statusCode;
       if (s >= 300 && s < 400 && res.headers.location) {
         res.resume();
-        if (hops >= 6) return cb(new Error('troppi rimandi'));
+        if (hops >= 6) return cb(new Error('too many redirects'));
         return go(url.resolve(target, res.headers.location), old, hops + 1);
       }
       if (s >= 400 && s !== 416) return failed(null, res);
@@ -192,7 +196,7 @@ function openUp(link, method, headers, state, cb) { // segue i rimandi e riusa l
         else {
           judge(link, true);
           if (finals.size > 200) finals.delete(finals.keys().next().value);
-          if (c) note('indirizzo del film rinnovato');
+          if (c) note('film address renewed');
           finals.set(link, { u: target, bad: false, fails: 0, asked: 0 });
         }
       }
@@ -203,8 +207,8 @@ function openUp(link, method, headers, state, cb) { // segue i rimandi e riusa l
   if (!c || (c.bad && mayAsk())) askLink(); else go(c.u, true, 0);
 }
 
-// Il link e l'indirizzo non funzionano piu': si richiede l'elenco agli add-on e si cerca lo stesso file (stesso nome e
-// stessa dimensione), anche da un altro server. Se si trova, prende il posto di quello guasto senza fermare il film.
+// Neither link nor address work any more: ask the add-ons for the list again and look for the same file (same name and
+// same size), on another server too. If found, it replaces the broken one without stopping the film.
 const rescues = new Map(), RESCUE_MS = 30000;
 function rescue(item, total) {
   const old = rescues.get(item.u);
@@ -220,16 +224,16 @@ function rescue(item, total) {
     const tryNext = i => i >= list.length ? false : probe(list[i].url, item.h, size).then(u => {
       if (!u) return tryNext(i + 1);
       finals.set(item.u, { u, bad: false, fails: 0, asked: 0 });
-      note('sorgente guasta sostituita con lo stesso file da un altro link');
+      note('broken source replaced with the same file from another link');
       return true;
     });
     return tryNext(0);
-  }).then(ok => { if (!ok) note('sorgente guasta: nessun altro link per lo stesso file'); return ok; }, () => false);
+  }).then(ok => { if (!ok) note('broken source: no other link for the same file'); return ok; }, () => false);
   if (rescues.size > 50) rescues.clear();
   rescues.set(item.u, { t: Date.now(), p });
   return p;
 }
-function probe(link, h, size) { // restituisce l'indirizzo finale se il file risponde ed e' grande uguale
+function probe(link, h, size) { // returns the final address if the file answers and has the same size
   return new Promise(ok => {
     const state = { closed: false, req: null };
     const end = v => { clearTimeout(t); state.closed = true; if (state.req) state.req.abort(); ok(v); };
@@ -267,12 +271,12 @@ function proxy(req, res, item) {
     if (state.closed) return;
     if (sent === before) suspect(item.u); else healthy(item.u);
     before = sent;
-    if (retries++ >= MAX_RETRY || reason === 'certificato non valido') {
-      stats.errors++; note('sorgente persa: ' + reason);
+    if (retries++ >= MAX_RETRY || reason === 'invalid certificate') {
+      stats.errors++; note('source lost: ' + reason);
       if (!headed) { res.writeHead(502); res.end(); } else res.destroy();
       return;
     }
-    stats.retries++; log('nuovo tentativo ' + retries + ': ' + reason);
+    stats.retries++; log('retry ' + retries + ': ' + reason);
     timer = setTimeout(pull, Math.min(300 * retries, 1500));
   };
 
@@ -286,7 +290,7 @@ function proxy(req, res, item) {
       if (e) return again(why(e));
       const cr = /^bytes (\d+)-/.exec(up.headers['content-range'] || '');
       if (!headed) {
-        if (up.statusCode >= 500) { up.resume(); return again('stato ' + up.statusCode); }
+        if (up.statusCode >= 500) { up.resume(); return again('status ' + up.statusCode); }
         headed = true; start = cr ? +cr[1] : 0; etag = up.headers.etag || '';
         expected = up.headers['content-length'] !== undefined ? +up.headers['content-length'] : null;
         const out = {};
@@ -296,7 +300,7 @@ function proxy(req, res, item) {
         if (req.method === 'HEAD') { up.resume(); return res.end(); }
         buf.pipe(res);
       } else if (up.statusCode !== 206 || !cr || +cr[1] !== start + sent || (etag && up.headers.etag && up.headers.etag !== etag)) {
-        up.destroy(); return again('ripresa rifiutata, stato ' + up.statusCode); // mai mescolare dati di un altro punto
+        up.destroy(); return again('resume refused, status ' + up.statusCode); // never mix data from another position
       }
       state.up = up;
       let over = false;
@@ -304,7 +308,7 @@ function proxy(req, res, item) {
         if (over) return; over = true;
         if (state.up === up) state.up = null;
         if (state.closed) return;
-        if (expected === null) return reason === 'fine' ? buf.end() : res.destroy();
+        if (expected === null) return reason === 'end' ? buf.end() : res.destroy();
         if (sent >= expected) return buf.end();
         up.destroy(); again(reason);
       };
@@ -313,26 +317,26 @@ function proxy(req, res, item) {
         if (d.length && retries && sent > 0) retries = Math.max(0, retries - 0.01);
         if (!buf.write(d)) up.pause();
       });
-      up.on('end', () => lost('fine'));
-      up.on('aborted', () => lost('interrotta'));
+      up.on('end', () => lost('end'));
+      up.on('aborted', () => lost('cut off'));
       up.on('error', x => lost(why(x)));
-      up.on('close', () => lost('chiusa'));
-      // il tempo massimo di inattivita' vale solo se siamo noi ad aspettare la sorgente
+      up.on('close', () => lost('closed'));
+      // the idle timeout only counts when we are the ones waiting for the source
       up.socket.removeAllListeners('timeout');
-      up.socket.setTimeout(IDLE, () => { if (!up.isPaused()) up.destroy(); }); // su 'up' l'evento non arriva mai
+      up.socket.setTimeout(IDLE, () => { if (!up.isPaused()) up.destroy(); }); // the event never reaches 'up'
     });
   }
   pull();
 }
 
-// ---- proxy a blocchi: piu' connessioni insieme e una scorta fissa ----
-// Una connessione sola verso il debrid ogni tanto crolla per qualche secondo: qui il film si scarica a blocchi
-// su piu' connessioni e quella che si ferma viene riaperta. I blocchi sono riusati, cosi' la memoria resta fissa.
+// ---- block proxy: several connections at once and a fixed buffer ----
+// A single connection to the debrid service sometimes collapses for a few seconds: here the film is downloaded in blocks
+// over several connections, and one that stalls is reopened. Blocks are reused, so memory use stays fixed.
 const SEG = 4 * 1024 * 1024, POOL = +process.env.TVFAST_POOL || 24, CONNS = 3, PIECE = 256 * 1024;
 const SLOW_MS = 2000, SLOW_BYTES = 512 * 1024, GIVE_UP_MS = +process.env.TVFAST_GIVEUP || 60000, RAISE = 8, START_MS = Math.min(IDLE, 10000);
 const pool = { free: [], used: 0 }, clients = new Set();
 function take(held) {
-  if (held >= 4 && pool.used >= POOL) return null; // ogni richiesta ha comunque 4 blocchi garantiti
+  if (held >= 4 && pool.used >= POOL) return null; // every request is guaranteed 4 blocks
   pool.used++;
   return pool.free.pop() || Buffer.allocUnsafeSlow(SEG);
 }
@@ -340,7 +344,7 @@ function give(b) {
   pool.used--;
   if (pool.free.length + pool.used < POOL) pool.free.push(b);
 }
-setInterval(() => { if (!clients.size) pool.free = []; }, 60000).unref(); // a film chiuso la memoria torna alla TV
+setInterval(() => { if (!clients.size) pool.free = []; }, 60000).unref(); // with no film open the memory goes back to the TV
 
 function multi(req, res, item) {
   const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || 'bytes=0-');
@@ -350,7 +354,7 @@ function multi(req, res, item) {
   const opt = { keepAlive: true, maxSockets: CONNS + 2 };
   if (range[2] && +range[2] < +range[1]) { res.writeHead(416); return res.end(); }
   const agents = { 'http:': new http.Agent(opt), 'https:': new https.Agent(opt) };
-  const segs = []; // blocchi in ordine; il primo e' quello che il lettore sta ricevendo
+  const segs = []; // blocks in order; the first one is being sent to the player
   let next = +range[1], end = range[2] ? +range[2] : Infinity, total = 0;
   let active = 0, conns = 1, held = 0, failSince = 0, good = 0, usual = 0, emptyAt = 0, waiting = 0, moved = 0, headed = false, closed = false, rescued = false;
 
@@ -363,7 +367,7 @@ function multi(req, res, item) {
     if (headed) stats.open--;
     clients.forEach(c => c.schedule());
   };
-  const leaving = new Set(); // blocchi gia' consegnati al socket ma non ancora spediti
+  const leaving = new Set(); // blocks already handed to the socket but not sent yet
   res.on('close', cleanup); res.on('finish', cleanup); res.on('error', cleanup);
 
   function schedule() {
@@ -381,11 +385,11 @@ function multi(req, res, item) {
     if (closed || s.conn !== c) return;
     s.conn = null; drop(c);
     if (!headed) {
-      const single = () => { if (closed) return; note('film su una sola connessione: ' + reason); cleanup(); proxy(req, res, item); };
-      if (!s.tries++ && /^stato 5|^E/.test(reason)) { s.timer = setTimeout(() => fetch(s), 400); return; } // spesso e' passeggero
-      if (rescued || /^stato (2|416)/.test(reason)) return single(); // la strada a connessione singola gestisce anche gli errori
+      const single = () => { if (closed) return; note('film on a single connection: ' + reason); cleanup(); proxy(req, res, item); };
+      if (!s.tries++ && /^status 5|^E/.test(reason)) { s.timer = setTimeout(() => fetch(s), 400); return; } // often temporary
+      if (rescued || /^status (2|416)/.test(reason)) return single(); // the single connection path also handles errors
       rescued = true;
-      if (reason === 'nessuna risposta') judge(item.u, false);
+      if (reason === 'no answer') judge(item.u, false);
       return rescue(item, 0).then(ok => { if (!closed) ok ? fetch(s) : single(); });
     }
     if (s.got === c.start) {
@@ -393,12 +397,12 @@ function multi(req, res, item) {
       const f = finals.get(item.u);
       if (f && f.bad && f.linkDown) rescue(item, total);
     }
-    if (!failSince) failSince = Date.now(); // ci si arrende solo dopo un minuto senza ricevere niente
-    if (Date.now() - failSince > GIVE_UP_MS) { stats.errors++; note('sorgente persa: ' + reason); return res.destroy(); }
-    if (reason === 'stato 429') { good = 0; if (conns > 1) conns--; } // il servizio non gradisce tante connessioni
+    if (!failSince) failSince = Date.now(); // give up only after a minute without receiving anything
+    if (Date.now() - failSince > GIVE_UP_MS) { stats.errors++; note('source lost: ' + reason); return res.destroy(); }
+    if (reason === 'status 429') { good = 0; if (conns > 1) conns--; } // the service does not like this many connections
     stats.retries++; s.tries++;
-    log('blocco ripreso: ' + reason);
-    s.timer = setTimeout(() => fetch(s), reason === 'lenta' ? 0 : Math.min(200 * s.tries, 1500));
+    log('block resumed: ' + reason);
+    s.timer = setTimeout(() => fetch(s), reason === 'slow' ? 0 : Math.min(200 * s.tries, 1500));
   }
 
   function fetch(s) {
@@ -411,7 +415,7 @@ function multi(req, res, item) {
       if (e) return retry(s, c, why(e));
       c.up = up;
       const cr = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(up.headers['content-range'] || '');
-      if (up.statusCode !== 206 || !cr || +cr[1] !== s.from + s.got) return retry(s, c, 'stato ' + up.statusCode);
+      if (up.statusCode !== 206 || !cr || +cr[1] !== s.from + s.got) return retry(s, c, 'status ' + up.statusCode);
       if (!headed) {
         total = +cr[3]; end = Math.min(end, total - 1);
         s.len = Math.min(s.len, +cr[2] - s.from + 1); next = s.from + s.len;
@@ -421,7 +425,7 @@ function multi(req, res, item) {
         if (req.headers.range) out['Content-Range'] = 'bytes ' + s.from + '-' + end + '/' + total;
         res.writeHead(req.headers.range ? 206 : 200, out);
         conns = CONNS; schedule(); calibrate();
-      } else if (+cr[3] !== total) return retry(s, c, 'file cambiato');
+      } else if (+cr[3] !== total) return retry(s, c, 'file changed');
       up.on('data', d => {
         if (closed || s.conn !== c) return;
         const n = Math.min(d.length, s.len - s.got);
@@ -429,7 +433,7 @@ function multi(req, res, item) {
         s.got += n; stats.bytes += n; failSince = 0;
         if (s.got >= s.len) {
           s.conn = null; active--; healthy(item.u);
-          if (+cr[2] >= s.from + s.len) drop(c); // il server manda piu' del richiesto
+          if (+cr[2] >= s.from + s.len) drop(c); // the server sends more than requested
           const speed = (s.got - c.start) / Math.max(1, Date.now() - c.t0);
           usual = usual ? usual * 0.8 + speed * 0.2 : speed;
           if (++good >= RAISE && conns < CONNS) { good = 0; conns++; }
@@ -438,7 +442,7 @@ function multi(req, res, item) {
         pump();
       });
       const lost = reason => () => retry(s, c, reason);
-      up.on('end', lost('interrotta')); up.on('aborted', lost('interrotta')); up.on('close', lost('interrotta')); up.on('error', lost('interrotta'));
+      up.on('end', lost('cut off')); up.on('aborted', lost('cut off')); up.on('close', lost('cut off')); up.on('error', lost('cut off'));
     });
   }
 
@@ -446,44 +450,44 @@ function multi(req, res, item) {
     while (!closed && segs.length && waiting < 4 * PIECE) {
       const s = segs[0], n = Math.min(s.got - s.sent, PIECE);
       if (n <= 0) { if (!waiting && !emptyAt) emptyAt = Date.now(); return; }
-      if (emptyAt) { // resta traccia di quando il lettore ha dovuto aspettare
+      if (emptyAt) { // leave a trace of when the player had to wait
         const ms = Date.now() - emptyAt; emptyAt = 0;
-        if (s.from + s.sent > +range[1] && ms > 1000) note('scorta finita per ' + (ms / 1000).toFixed(1).replace('.', ',') + ' s');
+        if (s.from + s.sent > +range[1] && ms > 1000) note('buffer empty for ' + (ms / 1000).toFixed(1) + ' s');
       }
       const last = s.sent + n >= s.len;
       const piece = s.buf.slice(s.sent, s.sent + n);
       s.sent += n; waiting += n; moved = Date.now();
       if (last) { segs.shift(); leaving.add(s); }
       res.write(piece, err => {
-        if (err || closed) return; // alla chiusura ci pensa cleanup()
+        if (err || closed) return; // cleanup() takes care of closing
         waiting -= n; s.acked += n; stats.out += n;
         if (s.acked >= s.len) { leaving.delete(s); give(s.buf); s.buf = null; held--; clients.forEach(x => x.schedule()); }
-        // si chiude solo a dati spediti: Node 8 segnala 'finish' subito e i blocchi verrebbero riusati troppo presto
+        // end only once the data is sent: Node 8 emits 'finish' at once and the blocks would be reused too early
         if (!segs.length && !leaving.size && next > end) return res.end();
         pump();
       });
     }
   }
 
-  // Velocita' attuale di una connessione, in byte al millisecondo; null se e' troppo presto per dirlo
+  // Current speed of a connection, in bytes per millisecond; undefined if it is too early to tell
   const rate = (c, s, now) => now - c.t > 500 ? (s.got - c.mark) / (now - c.t) : c.rate;
-  const watch = setInterval(() => { // riapre le connessioni ferme o molto piu' lente delle altre
+  const watch = setInterval(() => { // reopens connections that stalled or are much slower than the others
     const now = Date.now(), min = SLOW_BYTES / SLOW_MS;
-    if (emptyAt && headed && now - emptyAt > 1000) diagnose('scorta finita');
+    if (emptyAt && headed && now - emptyAt > 1000) diagnose('buffer empty');
     segs.forEach(s => {
       const c = s.conn;
       if (!c) return;
-      if (!headed) { if (now - c.t > START_MS) retry(s, c, 'nessuna risposta'); return; } // all'avvio il link puo' essere lento
-      // se rallentano tutte insieme il problema e' a monte: riaprirle subito farebbe solo perdere tempo
+      if (!headed) { if (now - c.t > START_MS) retry(s, c, 'no answer'); return; } // at the start the link may be slow
+      // if all of them slow down together the problem is upstream: reopening them at once would only waste time
       const others = segs.filter(x => x !== s && x.conn && rate(x.conn, x, now) !== undefined).map(x => rate(x.conn, x, now));
       const allSlow = others.length > 0 && others.every(v => v < min);
-      // il blocco che il lettore aspetta non puo' andare molto piu' piano degli altri: si riapre prima
-      if (!allSlow && s === segs[0] && s.tries < 4 && now - c.t0 > 1500 && (s.got - c.start) / (now - c.t0) < usual / 4) return retry(s, c, 'lenta');
+      // the block the player is waiting for cannot be much slower than the others: reopen it earlier
+      if (!allSlow && s === segs[0] && s.tries < 4 && now - c.t0 > 1500 && (s.got - c.start) / (now - c.t0) < usual / 4) return retry(s, c, 'slow');
       if (now - c.t < SLOW_MS * Math.min(1 + s.tries, 5)) return;
       c.rate = (s.got - c.mark) / (now - c.t); c.t = now; c.mark = s.got;
       if (c.rate >= min) { c.slow = 0; return; }
-      if (allSlow) diagnose('rallentamento');
-      if (!allSlow || ++c.slow >= 3) retry(s, c, 'lenta');
+      if (allSlow) diagnose('slowdown');
+      if (!allSlow || ++c.slow >= 3) retry(s, c, 'slow');
     });
   }, 250);
   const me = { schedule, ready: () => segs.reduce((n, s) => n + s.got - s.sent, waiting),
@@ -492,11 +496,11 @@ function multi(req, res, item) {
   schedule();
 }
 
-// ---- stato e diagnosi ----
-// Quando il film rallenta si guarda se risponde il router e se risponde Internet, per dire di chi e' la colpa.
+// ---- status and diagnosis ----
+// When the film slows down, check whether the router and the Internet answer, to tell where the problem is.
 let routerSeen = false, lastDiagnosis = 0;
 const NET = (process.env.TVFAST_NET || '1.1.1.1:443').split(':');
-function router() { // indirizzo del router dalla tabella di instradamento; con due reti vale quella preferita
+function router() { // router address from the routing table; with two networks, the preferred one
   if (process.env.TVFAST_GW) return process.env.TVFAST_GW;
   try {
     const l = fs.readFileSync('/proc/net/route', 'utf8').split('\n').map(x => x.split('\t')).filter(x => x[1] === '00000000' && x[2] !== '00000000');
@@ -504,7 +508,7 @@ function router() { // indirizzo del router dalla tabella di instradamento; con 
     return l.length ? l[0][2].match(/../g).reverse().map(x => parseInt(x, 16)).join('.') : null;
   } catch (e) { return null; }
 }
-function reach(host, port) { // millisecondi, oppure null se non risponde; anche un rifiuto e' una risposta
+function reach(host, port) { // milliseconds, or null if there is no answer; a refusal is an answer too
   return new Promise(ok => {
     const t0 = Date.now(), k = require('net').connect(port, host), end = v => { k.destroy(); ok(v); };
     k.setTimeout(1500, () => end(null));
@@ -516,29 +520,29 @@ function reachRouter() {
   const g = router();
   return g ? Promise.all([53, 80].map(p => reach(g, p))).then(l => { const v = l.filter(x => x !== null); return v.length ? Math.min.apply(0, v) : null; }) : Promise.resolve(null);
 }
-function calibrate() { if (!routerSeen) reachRouter().then(v => { if (v !== null) routerSeen = true; }); } // alcuni router non rispondono mai
+function calibrate() { if (!routerSeen) reachRouter().then(v => { if (v !== null) routerSeen = true; }); } // some routers never answer
 function diagnose(what) {
   if (Date.now() - lastDiagnosis < 30000) return;
   lastDiagnosis = Date.now();
-  // con la TV molto carica una risposta puo' perdersi: prima di dare la colpa alla rete di casa si riprova
+  // when the TV is very busy an answer can get lost: try again before blaming the home network
   const twice = f => f().then(v => v !== null ? v : new Promise(ok => setTimeout(ok, 1000)).then(f));
   Promise.all([twice(reachRouter), twice(() => reach(NET[0], +NET[1]))]).then(v => note(what + ': ' + (
-    routerSeen && v[0] === null ? 'il router non risponde, problema nella rete di casa'
-      : v[1] === null ? 'Internet non risponde, problema della linea'
-        : v[1] > 400 ? 'linea Internet molto lenta a rispondere'
-          : 'la linea risponde bene, lenta la sorgente')));
+    routerSeen && v[0] === null ? 'the router does not answer, problem in the home network'
+      : v[1] === null ? 'the Internet does not answer, problem on the line'
+        : v[1] > 400 ? 'the Internet line is very slow to answer'
+          : 'the line answers well, the source is slow')));
 }
-// Il film in corso e il suo andamento, per la pagina di stato. Un campione ogni 2 secondi, al massimo 10 minuti:
-// [ora, scorta MB, scaricamento Mbps, film Mbps]. Tutto in memoria: si azzera quando cambia il film.
+// The current film and its history, for the status page. One sample every 2 seconds, 10 minutes at most:
+// [time, buffer MB, download Mbps, film Mbps]. All in memory: it starts over with another film.
 const TICK_MS = 2000, SAMPLES = 300, MB = 1e6;
 const now = { t: Date.now(), bytes: 0, out: 0, down: 0, play: 0, ready: 0 };
 let film = null, series = [], filmCount = 0;
 function sample() {
   const t = Date.now(), ms = Math.max(1, t - now.t), mbps = n => n * 8 / 1000 / ms;
-  const smooth = (old, v, k) => old < 1 ? v : old * k + v * (1 - k); // media mobile, che parte dal primo valore vero
+  const smooth = (old, v, k) => old < 1 ? v : old * k + v * (1 - k); // moving average, starting from the first real value
   now.down = smooth(now.down, mbps(stats.bytes - now.bytes), 0.5);
   now.play = smooth(now.play, mbps(stats.out - now.out), 0.8);
-  // il lettore apre anche richieste brevi, per l'indice del file: conta quella che si e' mossa per ultima
+  // the player also opens short requests, for the file index: the one that moved last counts
   let main = null;
   clients.forEach(c => { const i = c.info(); if (i && (!main || i.moved > main.i.moved)) main = { c, i }; });
   now.ready = main ? main.c.ready() : 0;
@@ -549,7 +553,7 @@ function sample() {
     film.pos = main.i.pos; film.bytes = stats.bytes - film.bytes0; film.retries = stats.retries - film.retries0;
     film.peak = Math.max(film.peak, now.down);
     if (isFull()) film.full = true;
-    if (film.full) film.low = film.low === null ? now.ready : Math.min(film.low, now.ready); // il riempimento iniziale non conta
+    if (film.full) film.low = film.low === null ? now.ready : Math.min(film.low, now.ready); // the initial filling does not count
     series.push([t, Math.round(now.ready / MB), Math.round(now.down), Math.round(now.play)]);
     if (series.length > SAMPLES) series.shift();
   }
@@ -557,44 +561,61 @@ function sample() {
 }
 setInterval(sample, TICK_MS).unref();
 function isFull() { return now.ready > (POOL - CONNS - 2) * SEG; }
-function status(query) { // la pagina chiede solo i campioni che non ha ancora
-  const mb = n => Math.round(n / MB), since = +query.film === filmCount ? +query.da || 0 : 0;
+function status(query) { // the page only asks for the samples it does not have yet
+  const mb = n => Math.round(n / MB), since = +query.film === filmCount ? +query.since || 0 : 0;
   return {
-    film: stats.open > 0, ora: Date.now(), numero: filmCount, scarica_mbps: Math.round(now.down), film_mbps: Math.round(now.play),
-    scorta_mb: mb(now.ready), scorta_s: now.play > 1 ? Math.round(now.ready * 8 / 1e6 / now.play) : null,
-    piena: isFull(), riaperte: stats.retries, versione: VERSION, ultimi: events,
-    dati_film: film && {
-      totale_mb: mb(film.total), posizione_mb: mb(film.pos), scaricati_mb: mb(film.bytes), massima_mbps: Math.round(film.peak),
-      scorta_minima_mb: film.low === null ? null : mb(film.low), riaperte: film.retries
+    playing: stats.open > 0, now: Date.now(), number: filmCount, download_mbps: Math.round(now.down), film_mbps: Math.round(now.play),
+    buffer_mb: mb(now.ready), buffer_s: now.play > 1 ? Math.round(now.ready * 8 / 1e6 / now.play) : null,
+    full: isFull(), reopened: stats.retries, version: VERSION, events,
+    film: film && {
+      total_mb: mb(film.total), position_mb: mb(film.pos), downloaded_mb: mb(film.bytes), peak_mbps: Math.round(film.peak),
+      lowest_buffer_mb: film.low === null ? null : mb(film.low), reopened: film.retries
     },
-    serie: series.filter(x => x[0] > since)
+    samples: series.filter(x => x[0] > since)
   };
 }
 
-// ---- pagina di configurazione ----
+// ---- settings page ----
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const PAGE = fs.readFileSync(path.join(__dirname, 'pagina.html'), 'utf8');
-function page(msg) {
+const PAGE = fs.readFileSync(path.join(__dirname, 'page.html'), 'utf8');
+function page(msg, local) { // local: opened on the TV or through an SSH tunnel, so by someone who already controls the TV
+  const p = (cls, text) => '<p class="' + cls + '">' + text + '</p>';
   const v = {
-    VERSIONE: VERSION, APERTO: msg || !conf.addons.length ? ' open' : '',
-    MESSAGGIO: msg ? '<p class="c x" role="status">' + esc(msg) + '</p>' : '',
-    ADDON: conf.addons.length ? 'Add-on configurati: <b>' + conf.addons.map(a => esc(a.name)).join(', ') + '</b>' : 'Nessun add-on configurato.'
+    NAME, VERSION, OPEN: msg || !conf.addons.length ? ' open' : '',
+    MESSAGE: msg ? '<p class="c x" role="status">' + esc(msg) + '</p>' : '',
+    ADDONS: conf.addons.length ? 'Add-ons in use: <b>' + conf.addons.map(a => esc(a.name)).join(', ') + '</b>' : 'No add-on set up yet.',
+    STREMIO: local && conf.addons.length ? '<a class="a" target="_blank" rel="noreferrer" href="https://web.stremio.com/#/addons?addon='
+      + encodeURIComponent('http://127.0.0.1:' + PORT + '/manifest.json') + '">Add to Stremio</a>' : '',
+    CODE: local ? p('p', 'Code for changing these settings from another device: <b>' + conf.code + '</b>')
+      : '<label for="k">Access code</label><input id="k" name="k" inputmode="numeric" autocomplete="off" maxlength="12" required>'
+        + p('p', 'The installer shows it at the end. To see it again, run the installer once more.')
   };
   return PAGE.replace(/\{\{([A-Z]+)\}\}/g, (x, k) => v[k]);
 }
 
-function configure(body) {
-  const list = [].concat(require('querystring').parse(body).u || '').join('\n').split(/\s+/).filter(Boolean).slice(0, 5)
+let wrong = 0, lockedUntil = 0;
+function refuse(code) { // the reason for refusing a change from the home network, or null; five wrong codes lock it for 5 minutes
+  if (Date.now() < lockedUntil) return 'Too many wrong codes: try again in 5 minutes.';
+  if (sign('code' + String(code).trim()) === sign('code' + conf.code)) { wrong = 0; return null; }
+  log('wrong access code');
+  if (++wrong >= 5) { wrong = 0; lockedUntil = Date.now() + 5 * 60 * 1000; }
+  return 'Wrong access code: nothing has changed.';
+}
+
+function configure(body, local) {
+  const form = require('querystring').parse(body), no = local ? null : refuse(form.k);
+  if (no) return Promise.resolve(no);
+  const list = [].concat(form.u || '').join('\n').split(/\s+/).filter(Boolean).slice(0, 5)
     .map(u => u.replace(/^stremio:\/\//i, 'https://'));
-  if (!list.length) return Promise.resolve('Nessun indirizzo inserito: non è cambiato nulla.');
+  if (!list.length) return Promise.resolve('No address entered: nothing has changed.');
   if (list.some(u => !(TEST ? /^https?:\/\/\S+\/manifest\.json$/i : /^https:\/\/\S+\/manifest\.json$/i).test(u)))
-    return Promise.resolve('Indirizzo non valido: deve iniziare con https:// e finire con manifest.json.');
+    return Promise.resolve('Invalid address: it must start with https:// and end with manifest.json.');
   return Promise.all(list.map(u => getJson(u).then(m => {
     const r = (m.resources || []).map(x => typeof x === 'string' ? { name: x } : x).filter(x => x.name === 'stream')[0];
-    if (!r) throw new Error('un add-on non fornisce sorgenti video');
+    if (!r) throw new Error('an add-on has no video sources');
     return { base: u.replace(/\/manifest\.json$/i, ''), name: String(m.name || 'add-on').slice(0, 60), types: r.types || m.types, idPrefixes: r.idPrefixes || m.idPrefixes };
-  }))).then(a => { conf.addons = a; save(); log('configurazione salvata: ' + a.length); return 'Configurazione salvata.'; })
-    .catch(e => 'Non salvato: ' + why(e) + '.');
+  }))).then(a => { conf.addons = a; save(); log('settings saved: ' + a.length); return 'Settings saved.'; })
+    .catch(e => 'Not saved: ' + why(e) + '.');
 }
 
 function handle(req, res) {
@@ -602,42 +623,42 @@ function handle(req, res) {
   const host = (req.headers.host || '').replace(/:\d+$/, '');
   const local = from === '127.0.0.1' || from === '::1';
   const send = (code, type, body) => { res.writeHead(code, { 'Content-Type': type + '; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' }); res.end(body); };
-  const html = (code, m) => { res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' }); res.end(page(m)); };
-  if (!/^(\d+\.){3}\d+$|^localhost$/.test(host)) return send(403, 'text/plain', 'Accesso non consentito');
+  const html = (code, m) => { res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' }); res.end(page(m, local)); };
+  if (!/^(\d+\.){3}\d+$|^localhost$/.test(host)) return send(403, 'text/plain', 'Access denied');
   if (p === '/' && req.method === 'GET') return html(200);
-  if (p === '/stato') { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(status(url.parse(req.url, true).query))); }
+  if (p === '/status') { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(status(url.parse(req.url, true).query))); }
   if (p === '/config' && req.method === 'POST') {
-    if (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host) return send(403, 'text/plain', 'Accesso non consentito');
+    if (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host) return send(403, 'text/plain', 'Access denied');
     let b = ''; req.setEncoding('utf8');
     req.on('data', d => { b += d; if (b.length > 65536) req.destroy(); });
-    return req.on('end', () => Promise.resolve(b).then(configure).then(m => html(200, m)).catch(() => html(500, 'Non salvato: errore interno.')));
+    return req.on('end', () => Promise.resolve(b).then(x => configure(x, local)).then(m => html(200, m)).catch(() => html(500, 'Not saved: internal error.')));
   }
-  if (!local) return send(403, 'text/plain', 'Accesso consentito solo dalla TV');
+  if (!local) return send(403, 'text/plain', 'Only the TV itself can use this');
   if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }); return res.end(); }
   if (p === '/manifest.json') return send(200, 'application/json', JSON.stringify(manifest()));
-  if (p === '/stats') return send(200, 'application/json', JSON.stringify(Object.assign({ rss_mb: Math.round(process.memoryUsage().rss / 1048576), scorta_mb: pool.used * 4 }, stats)));
+  if (p === '/stats') return send(200, 'application/json', JSON.stringify(Object.assign({ rss_mb: Math.round(process.memoryUsage().rss / 1048576), buffer_mb: pool.used * 4 }, stats)));
   let m = /^\/stream\/(.+\.json)$/.exec(p);
   if (m) return streams(m[1]).then(d => send(200, 'application/json', JSON.stringify(d)));
   m = /^\/p\/([0-9a-f]{32})\/([\w-]+)\//.exec(p);
   if (m && /^(GET|HEAD)$/.test(req.method)) {
-    if (!crypto.timingSafeEqual(Buffer.from(m[1]), Buffer.from(sign(m[2])))) return send(403, 'text/plain', 'Firma non valida');
+    if (!crypto.timingSafeEqual(Buffer.from(m[1]), Buffer.from(sign(m[2])))) return send(403, 'text/plain', 'Invalid signature');
     return multi(req, res, JSON.parse(Buffer.from(m[2], 'base64').toString()));
   }
-  send(404, 'text/plain', 'Non trovato');
+  send(404, 'text/plain', 'Not found');
 }
 const server = http.createServer((req, res) => {
   try { handle(req, res); } catch (e) {
-    stats.errors++; log('richiesta non valida');
+    stats.errors++; log('invalid request');
     if (!res.headersSent) res.writeHead(400);
     res.end();
   }
 });
-process.on('uncaughtException', e => { // start.sh lo fa ripartire; niente messaggio, puo' contenere indirizzi
-  log('chiuso per un errore: ' + (e.code || e.name) + ' ' + String(e.stack).split('\n').filter(x => /^\s+at /.test(x)).slice(0, 3).map(x => (/[\w-]+\.js:\d+/.exec(x) || [''])[0]).join(' '));
+process.on('uncaughtException', e => { // start.sh restarts it; no message, it can contain addresses
+  log('closed by an error: ' + (e.code || e.name) + ' ' + String(e.stack).split('\n').filter(x => /^\s+at /.test(x)).slice(0, 3).map(x => (/[\w-]+\.js:\d+/.exec(x) || [''])[0]).join(' '));
   process.exit(1);
 });
-server.timeout = 0; // una pausa lunga del film non deve chiudere la connessione
+server.timeout = 0; // a long pause must not close the connection
 server.listen(PORT, '0.0.0.0', () => {
-  if (process.getuid && process.getuid() === 0) { process.setgroups([]); process.setgid(99); process.setuid(99); } // da qui in poi senza privilegi
-  log('in ascolto sulla porta ' + PORT);
+  if (process.getuid && process.getuid() === 0) { process.setgroups([]); process.setgid(99); process.setuid(99); } // no privileges from here on
+  log('listening on port ' + PORT);
 });

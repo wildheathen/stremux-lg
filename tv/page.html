@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="color-scheme" content="dark">
+<title>{{NAME}}</title>
+<!-- Status and settings page. server.js fills the double-brace placeholders; the data comes from /status every 2 seconds.
+     No external resources: the page must open without the Internet too. Texts are in English, with an Italian table in the script. -->
+<style>
+:root{--bg:#121217;--card:#1d1d24;--card2:#292932;--text:#e6e4ec;--text2:#aeacb8;--line:#35353f;--accent:#cbbeff;
+--buffer:#9887ef;--net:#00a888;--film:#e76624;--good:#53c556;--warn:#fbb315}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 Roboto,system-ui,sans-serif;-webkit-text-size-adjust:100%}
+main{max-width:920px;margin:0 auto;padding:0 16px 32px;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+header{max-width:920px;margin:0 auto;padding:20px 16px 16px;display:flex;align-items:baseline;gap:12px}
+h1{font-size:24px;line-height:32px;font-weight:500;margin:0}
+h2{font-size:16px;line-height:24px;font-weight:500;margin:0}
+header span,.p{color:var(--text2);font-size:14px;line-height:20px}
+.c{background:var(--card);border-radius:16px;padding:16px}
+.c p,p.c{margin:0}
+[hidden]{display:none!important}
+#v{display:flex;gap:12px;align-items:center;background:var(--card2)}
+#v svg{flex:none;width:24px;height:24px;fill:none;stroke:var(--text2);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#v[data-s=good] svg{stroke:var(--good)}#v[data-s=warn] svg{stroke:var(--warn)}
+.n{font-size:32px;line-height:40px;margin:4px 0 0!important}
+.n small{font-size:16px;color:var(--text2);margin-left:8px}
+.b{height:8px;margin:12px 0;display:flex;gap:4px}
+.b i{display:block;border-radius:4px;background:var(--film);min-width:8px;transition:width .6s}
+.b b{display:block;flex:1;border-radius:4px;background:#4a2f22}
+.g{position:relative;margin-top:12px}
+.g svg{display:block;width:100%;overflow:visible;touch-action:pan-y;outline-offset:4px;border-radius:4px}
+.g text{fill:var(--text2);font-size:12px;font-variant-numeric:tabular-nums}
+.t{position:absolute;top:0;pointer-events:none;background:var(--card2);border-radius:8px;padding:6px 10px;font-size:14px;line-height:20px;white-space:nowrap;box-shadow:0 2px 8px #0008}
+.t span{color:var(--text2)}
+.l{display:flex;flex-wrap:wrap;gap:4px 28px;margin-top:4px}
+.l div{display:grid;grid-template-columns:auto 1fr;column-gap:8px;align-items:center}
+.l i,.t i{display:inline-block;width:14px;height:3px;border-radius:2px}
+.t i{margin-right:8px;vertical-align:middle}
+.l .n{grid-column:1/3;font-size:28px;line-height:36px;margin:0!important}
+dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:16px;margin:12px 0 0}
+dt{color:var(--text2);font-size:14px;line-height:20px}dd{margin:0;font-size:20px;line-height:28px}
+ul{list-style:none;margin:8px 0 0;padding:0}
+li{padding:10px 0;border-top:1px solid var(--line);display:flex;gap:12px;font-size:14px;line-height:20px}
+time{color:var(--text2);font-variant-numeric:tabular-nums;flex:none}
+summary{cursor:pointer;font-weight:500;line-height:24px}
+table{width:100%;border-collapse:collapse;margin-top:12px;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:8px 0;border-top:1px solid var(--line);font-weight:400}
+th{color:var(--text2)}th:first-child,td:first-child{text-align:left}
+form{margin-top:12px}label{display:block;margin-bottom:8px}
+textarea,input{width:100%;background:var(--bg);color:inherit;border:1px solid #7d7b88;border-radius:8px;padding:12px;font:15px/1.4 monospace}
+textarea{height:112px}input{max-width:200px;display:block;margin-bottom:8px}form label:not(:first-child){margin-top:12px}
+button,.a{font:500 16px/24px Roboto,system-ui,sans-serif;padding:10px 24px;border:0;border-radius:24px;background:var(--accent);color:#2b1c6b;margin:12px 0;cursor:pointer}
+.a{display:inline-block;text-decoration:none}
+button:hover,.a:hover{background:#dbd2ff}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(min-width:760px){main{grid-template-columns:repeat(2,minmax(0,1fr))}.x{grid-column:1/3}}
+@media(prefers-reduced-motion:reduce){.b i{transition:none}}
+</style>
+<header><h1>{{NAME}}</h1><span>{{VERSION}}</span></header>
+<main>
+{{MESSAGE}}
+<section class="c x" id="v" role="status"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="vi" d="M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0"/></svg><p id="vt">Reading the status...</p></section>
+<section class="c x" id="cf" hidden><h2 id="ft">Now playing</h2><p class="n"><span id="fp"></span><small id="fd"></small></p>
+<div class="b" aria-hidden="true"><i id="fb"></i><b></b></div><p class="p" id="fs"></p></section>
+<section class="c" id="cs" hidden><h2>Buffer</h2><p class="n"><span id="sm"></span><small id="ss"></small></p><div class="g" id="gs"></div></section>
+<section class="c" id="cv" hidden><h2>Speed</h2>
+<div class="l"><div><i style="background:var(--net)"></i><span class="p">Download</span><p class="n" id="vd"></p></div><div><i style="background:var(--film)"></i><span class="p">Film</span><p class="n" id="vf"></p></div></div><div class="g" id="gv"></div></section>
+<section class="c x" id="cn" hidden><h2>Since the film started</h2><dl>
+<div><dt>Data downloaded</dt><dd id="ns"></dd></div><div><dt>Top speed</dt><dd id="np"></dd></div>
+<div><dt>Lowest buffer</dt><dd id="nm"></dd></div><div><dt>Connections reopened</dt><dd id="nr"></dd></div></dl></section>
+<section class="c x"><h2>Latest events</h2><ul id="e"><li>No problems so far.</li></ul></section>
+<details class="c x" id="ct" hidden><summary>Data table</summary><table><thead><tr><th scope="col">Time</th><th scope="col">Buffer (MB)</th><th scope="col">Download (Mbps)</th><th scope="col">Film (Mbps)</th></tr></thead><tbody id="tb"></tbody></table></details>
+<details class="c x"{{OPEN}}><summary>Settings</summary>
+<p style="margin-top:12px">{{ADDONS}}</p>
+{{STREMIO}}
+<form method="post" action="/config"><label for="u">Paste the address of your add-on (it ends with manifest.json). If you have more than one, write one per line. The new list replaces the current one.</label>
+<textarea id="u" name="u" autocomplete="off" spellcheck="false"></textarea>{{CODE}}<button>Save</button></form>
+<p class="p">The addresses stay on the TV and are never shown here.</p></details>
+</main>
+<script>
+var $ = function (i) { return document.getElementById(i); }, NS = 'http://www.w3.org/2000/svg';
+var samples = [], now = 0, picked = null, WINDOW = 6e5, ITALIAN = /^it\b/i.test(navigator.language), LANG = ITALIAN ? 'it' : navigator.language;
+// ---- translation: whole texts, then pieces of the events written by server.js ----
+var IT = {
+  'Reading the status...': 'Lettura dello stato in corso...', 'Now playing': 'Film', 'Last film': 'Ultimo film', 'Buffer': 'Scorta', 'Speed': 'Velocità',
+  'Download': 'Scaricamento', 'Since the film started': 'Da quando è partito il film', 'Data downloaded': 'Dati scaricati', 'Top speed': 'Velocità massima',
+  'Lowest buffer': 'Scorta minima', 'Connections reopened': 'Connessioni riaperte', 'Latest events': 'Ultimi eventi', 'No problems so far.': 'Nessun problema registrato.',
+  'Data table': 'Tabella dei dati', 'Time': 'Ora', 'Buffer (MB)': 'Scorta (MB)', 'Download (Mbps)': 'Scaricamento (Mbps)', 'Settings': 'Configurazione', 'Save': 'Salva',
+  'Paste the address of your add-on (it ends with manifest.json). If you have more than one, write one per line. The new list replaces the current one.':
+    'Incollare l\'indirizzo dell\'add-on (finisce con manifest.json). Se sono più di uno, scriverne uno per riga. L\'elenco sostituisce quello attuale.',
+  'The addresses stay on the TV and are never shown here.': 'Gli indirizzi restano sulla TV e non vengono mostrati qui.',
+  'Add-ons in use:': 'Add-on configurati:', 'No add-on set up yet.': 'Nessun add-on configurato.', 'Add to Stremio': 'Aggiungi a Stremio',
+  'Access code': 'Codice di accesso', 'The installer shows it at the end. To see it again, run the installer once more.': 'Lo mostra l\'installazione alla fine. Per rivederlo, ripetere l\'installazione.',
+  'Code for changing these settings from another device:': 'Codice per cambiare la configurazione da un altro dispositivo:',
+  'Settings saved.': 'Configurazione salvata.', 'No address entered: nothing has changed.': 'Nessun indirizzo inserito: non è cambiato nulla.',
+  'Wrong access code: nothing has changed.': 'Codice di accesso errato: non è cambiato nulla.', 'Too many wrong codes: try again in 5 minutes.': 'Troppi codici errati: riprovare tra 5 minuti.',
+  'Invalid address: it must start with https:// and end with manifest.json.': 'Indirizzo non valido: deve iniziare con https:// e finire con manifest.json.',
+  'No film playing.': 'Nessun film in corso.', 'All good: the buffer is full.': 'Tutto bene: la scorta è piena.', 'Film paused or starting.': 'Film in pausa o in avvio.',
+  'The source cannot keep up: the film may stop.': 'La sorgente non tiene il passo: il film può fermarsi.', 'Film playing, the buffer is filling up.': 'Film in corso, la scorta si sta riempiendo.',
+  'No answer: the TV is off or restarting.': 'Nessuna risposta: la TV è spenta oppure in riavvio.', 'now': 'adesso', 'measuring': 'in misura', '1 second of film': '1 secondo di film',
+  'Buffer over time': 'Scorta nel tempo', 'Speed over time': 'Velocità nel tempo', 'Use the arrow keys to move through time.': 'Con le frecce si scorre nel tempo.'
+};
+var PIECES = [
+  ['Not saved', 'Non salvato'], ['internal error', 'errore interno'], ['an add-on has no video sources', 'un add-on non fornisce sorgenti video'], ['add-on failed', 'add-on non riuscito'],
+  ['film link failed, going on with the previous address', 'link del film non riuscito, si continua con l\'indirizzo precedente'], ['film address renewed', 'indirizzo del film rinnovato'],
+  ['broken source replaced with the same file from another link', 'sorgente guasta sostituita con lo stesso file da un altro link'],
+  ['broken source: no other link for the same file', 'sorgente guasta: nessun altro link per lo stesso file'], ['source lost', 'sorgente persa'],
+  ['film on a single connection', 'film su una sola connessione'], ['buffer empty for', 'scorta finita per'], ['buffer empty', 'scorta finita'], ['slowdown', 'rallentamento'],
+  ['the router does not answer, problem in the home network', 'il router non risponde, problema nella rete di casa'], ['the Internet does not answer, problem on the line', 'Internet non risponde, problema della linea'],
+  ['the Internet line is very slow to answer', 'linea Internet molto lenta a rispondere'], ['the line answers well, the source is slow', 'la linea risponde bene, lenta la sorgente'],
+  ['resume refused', 'ripresa rifiutata'], ['invalid certificate', 'certificato non valido'], ['network error', 'errore di rete'], ['too many redirects', 'troppi rimandi'], ['invalid request', 'richiesta non valida'],
+  ['answer too large', 'risposta troppo grande'], ['answer cut off', 'risposta interrotta'], ['invalid answer', 'risposta non valida'], ['no answer', 'nessuna risposta'], ['file changed', 'file cambiato'],
+  ['cut off', 'interrotta'], ['closed', 'chiusa'], [': slow', ': lenta'], ['status ', 'stato ']
+];
+function t(s) { return ITALIAN && IT[s] || s; }
+function event(s) {
+  if (ITALIAN) { PIECES.forEach(function (p) { s = s.split(p[0]).join(p[1]); }); s = s.replace(/(\d)\.(\d)/, '$1,$2'); }
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+if (ITALIAN) {
+  document.documentElement.lang = 'it';
+  for (var walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), node; (node = walk.nextNode());) {
+    var text = node.nodeValue.trim(); // the message of the settings page can also be made of pieces
+    if (text && node.parentNode.tagName !== 'SCRIPT') node.nodeValue = node.nodeValue.replace(text, IT[text] || (/^Not saved/.test(text) ? event(text) : text));
+  }
+}
+// ---- numbers ----
+var ICONS = {
+  good: 'M8 12.5l2.7 2.7L16 9.5M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',
+  warn: 'M12 9v4.5M12 17v.01M12 3.5 2.5 20h19z',
+  idle: 'M10 9v6M14 9v6M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0'
+};
+function num(n, d) { return n.toLocaleString(LANG, { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 }); }
+function size(mb) { return mb < 1000 ? num(mb) + ' MB' : num(mb / 1000, mb < 1e5 ? 1 : 0) + ' GB'; }
+function clock(ms) { return new Date(ms).toLocaleTimeString(LANG); }
+function el(p, tag, a, text) {
+  var x = document.createElementNS(NS, tag); for (var k in a) x.setAttribute(k, a[k]);
+  if (text !== undefined) x.textContent = text; p.appendChild(x); return x;
+}
+
+// Line chart over time. lines: [{ i: column, color, name, area }]. A sample is [time, buffer, download, film].
+function Chart(box, lines, unit, top, name) {
+  var svg = el(box, 'svg', { height: 164, tabindex: 0, role: 'img' }), tip = document.createElement('div'), X;
+  tip.className = 't'; tip.hidden = true; box.appendChild(tip);
+  function pick(e) {
+    var x = e.clientX - svg.getBoundingClientRect().left, m = null;
+    samples.forEach(function (s) { var d = Math.abs(X(s[0]) - x); if (m === null || d < m) { m = d; picked = s[0]; } });
+    draw();
+  }
+  svg.addEventListener('pointermove', pick); svg.addEventListener('pointerdown', pick);
+  svg.addEventListener('pointerleave', function () { picked = null; draw(); });
+  svg.addEventListener('blur', function () { picked = null; draw(); });
+  svg.addEventListener('keydown', function (e) {
+    var step = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+    if (e.key === 'Escape') picked = null; else if (!step || !samples.length) return;
+    else {
+      var i = samples.findIndex(function (s) { return s[0] === picked; });
+      picked = samples[Math.max(0, Math.min(samples.length - 1, i < 0 ? samples.length - 1 : i + step * (e.shiftKey ? 15 : 1)))][0];
+    }
+    e.preventDefault(); draw();
+  });
+  return function () {
+    var W = box.clientWidth, H = 164, above = 8, below = 24, right = 36, i;
+    if (!W || !samples.length) return;
+    var span = Math.min(WINDOW, Math.max(6e4, now - samples[0][0])), max = top(), base = H - below, ago = span < 12e4 ? Math.round(span / 1e4) * 10 : Math.round(span / 6e4);
+    X = function (ms) { return 5 + (W - right - 10) * (1 - (now - ms) / span); };
+    var Y = function (v) { return base - (base - above) * Math.min(1, v / max); };
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H); svg.textContent = '';
+    for (i = 0; i <= 2; i++) {
+      el(svg, 'line', { x1: 0, x2: W - right, y1: Y(max * i / 2), y2: Y(max * i / 2), stroke: i ? '#35353f' : '#565562' });
+      el(svg, 'text', { x: W, y: Y(max * i / 2) + 4, 'text-anchor': 'end' }, num(max * i / 2));
+    }
+    el(svg, 'text', { x: 0, y: H - 4 }, ago + (span < 12e4 ? (ITALIAN ? ' secondi fa' : ' seconds ago') : (ITALIAN ? ' minuti fa' : ' minutes ago')));
+    el(svg, 'text', { x: W - right, y: H - 4, 'text-anchor': 'end' }, t('now'));
+    lines.forEach(function (l) {
+      var d = '', before = null, parts = [], part = null;
+      samples.forEach(function (s) { // a gap in the data (film closed or reopened) breaks the line
+        if (before === null || s[0] - before > 9000) parts.push(part = []);
+        part.push(X(s[0]).toFixed(1) + ' ' + Y(s[l.i]).toFixed(1)); before = s[0];
+      });
+      parts.forEach(function (p) {
+        d += 'M' + p.join('L');
+        if (l.area && p.length > 1) el(svg, 'path', { d: 'M' + p.join('L') + 'L' + p[p.length - 1].split(' ')[0] + ' ' + base + 'L' + p[0].split(' ')[0] + ' ' + base + 'z', fill: l.color, 'fill-opacity': .16 });
+      });
+      el(svg, 'path', { d: d, fill: 'none', stroke: l.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' });
+    });
+    var last = samples[samples.length - 1], q = picked === null ? null : samples.filter(function (s) { return s[0] === picked; })[0], shown = q || last;
+    if (q) el(svg, 'line', { x1: X(q[0]), x2: X(q[0]), y1: above, y2: base, stroke: '#aeacb8' });
+    lines.forEach(function (l) { el(svg, 'circle', { cx: X(shown[0]), cy: Y(shown[l.i]), r: 4, fill: l.color, stroke: '#1d1d24', 'stroke-width': 2 }); });
+    svg.setAttribute('aria-label', t(name) + ', ' + lines.map(function (l) { return t(l.name) + ' ' + num(shown[l.i]) + ' ' + unit; }).join(', ') + ', ' + clock(shown[0]) + '. ' + t('Use the arrow keys to move through time.'));
+    tip.hidden = !q; if (!q) return;
+    tip.textContent = '';
+    lines.forEach(function (l) {
+      var r = document.createElement('div'), k = document.createElement('i'), n = document.createElement('span');
+      k.style.background = l.color; n.textContent = ' ' + t(l.name);
+      r.appendChild(k); r.appendChild(document.createTextNode(num(q[l.i]) + ' ' + unit)); r.appendChild(n); tip.appendChild(r);
+    });
+    var h = document.createElement('span'); h.textContent = clock(q[0]); tip.appendChild(h);
+    var a = X(q[0]) + 12; if (a + tip.offsetWidth > W) a = X(q[0]) - 12 - tip.offsetWidth;
+    tip.style.left = Math.max(0, a) + 'px';
+  };
+}
+var charts = [
+  Chart($('gs'), [{ i: 1, color: '#9887ef', name: 'Buffer', area: true }], 'MB', function () { return 100; }, 'Buffer over time'),
+  Chart($('gv'), [{ i: 2, color: '#00a888', name: 'Download' }, { i: 3, color: '#e76624', name: 'Film' }], 'Mbps', function () {
+    var m = Math.max.apply(0, samples.map(function (s) { return Math.max(s[2], s[3]); }));
+    return [20, 50, 100, 200, 300, 400, 600, 1000].filter(function (x) { return x >= m; })[0] || 2000;
+  }, 'Speed over time')
+];
+function draw() { charts.forEach(function (g) { g(); }); }
+function table() { // one value a minute, latest first
+  if (!$('ct').open) return;
+  $('tb').textContent = ''; var last = Infinity;
+  samples.slice().reverse().forEach(function (s) {
+    if (last - s[0] < 59000) return; last = s[0];
+    var r = $('tb').insertRow(); [clock(s[0]), num(s[1]), num(s[2]), num(s[3])].forEach(function (x) { r.insertCell().textContent = x; });
+  });
+}
+function state(kind, text) { text = t(text); $('v').dataset.s = kind; $('vi').setAttribute('d', ICONS[kind]); if ($('vt').textContent !== text) $('vt').textContent = text; }
+function show(x) {
+  var f = x.film, paused = x.playing && x.film_mbps < 2;
+  now = x.playing ? x.now : (x.samples.length ? x.samples[x.samples.length - 1][0] : now || x.now);
+  if (x.fresh) samples = [];
+  var upTo = samples.length ? samples[samples.length - 1][0] : 0;
+  samples = samples.concat(x.samples.filter(function (s) { return s[0] > upTo; })).filter(function (s) { return now - s[0] <= WINDOW; });
+  if (!x.playing) state('idle', 'No film playing.');
+  else if (x.full) state('good', 'All good: the buffer is full.');
+  else if (paused) state('idle', 'Film paused or starting.');
+  else if (x.buffer_s < 3) state('warn', 'The source cannot keep up: the film may stop.');
+  else state('good', 'Film playing, the buffer is filling up.');
+  ['cf', 'cn'].forEach(function (i) { $(i).hidden = !f; });
+  ['cs', 'cv', 'ct'].forEach(function (i) { $(i).hidden = !samples.length; });
+  if (f) {
+    var part = f.total_mb ? f.position_mb / f.total_mb : 0;
+    $('ft').textContent = t(x.playing ? 'Now playing' : 'Last film');
+    $('fp').textContent = size(f.position_mb); $('fd').textContent = (ITALIAN ? 'di ' : 'of ') + size(f.total_mb);
+    $('fb').style.width = 'calc(' + (part * 100).toFixed(2) + '% - 2px)';
+    $('fs').textContent = ITALIAN ? 'Il lettore è al ' + num(part * 100) + '% del file.' : 'The player is at ' + num(part * 100) + '% of the file.';
+    $('ns').textContent = size(f.downloaded_mb); $('np').textContent = num(f.peak_mbps) + ' Mbps';
+    $('nm').textContent = f.lowest_buffer_mb === null ? t('measuring') : num(f.lowest_buffer_mb) + ' MB'; $('nr').textContent = num(f.reopened);
+  }
+  $('sm').textContent = x.playing ? num(x.buffer_mb) + ' MB' : '0 MB';
+  $('ss').textContent = !x.playing || paused || x.buffer_s === null ? '' : x.buffer_s === 1 ? t('1 second of film') : x.buffer_s + (ITALIAN ? ' secondi di film' : ' seconds of film');
+  $('vd').textContent = num(x.playing ? x.download_mbps : 0) + ' Mbps'; $('vf').textContent = num(x.playing ? x.film_mbps : 0) + ' Mbps';
+  if (x.events.length) {
+    $('e').textContent = '';
+    x.events.forEach(function (o) {
+      var l = document.createElement('li'), c = document.createElement('time'), p = document.createElement('span');
+      c.textContent = clock(o.t); p.textContent = event(o.text);
+      l.appendChild(c); l.appendChild(p); $('e').appendChild(l);
+    });
+  }
+  draw(); table();
+}
+var film = 0, waiting = false;
+function read() {
+  if (waiting) return; waiting = true;
+  fetch('/status?film=' + film + '&since=' + (samples.length ? samples[samples.length - 1][0] : 0)).then(function (r) { return r.json(); })
+    .then(function (x) { x.fresh = x.number !== film; film = x.number; show(x); })
+    .catch(function () { state('warn', 'No answer: the TV is off or restarting.'); })
+    .then(function () { waiting = false; });
+}
+$('ct').addEventListener('toggle', table); window.addEventListener('resize', draw);
+document.addEventListener('visibilitychange', function () { if (!document.hidden) read(); });
+read(); setInterval(function () { if (!document.hidden) read(); }, 2000);
+</script>
+</html>

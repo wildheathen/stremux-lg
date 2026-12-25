@@ -4,54 +4,57 @@
 
 ### Added
 
-- Pagina di stato con i grafici degli ultimi 10 minuti: MB di scorta, velocità di scaricamento e consumo del film.
-  Toccando un grafico si leggono i valori di quel momento.
-- Avanzamento del film in GB, dati scaricati, velocità massima, scorta minima e connessioni riaperte.
+- Install, update and remove with a single command on the TV.
+- Status page with charts of the last 10 minutes: buffer, download speed and film bitrate. Touch a chart to read the values
+  of that moment.
+- Film position in GB, data downloaded, top speed, lowest buffer and connections reopened.
+- "Add to Stremio" button, when the page is opened from the PC during the installation.
+- Changing the settings from the home network now needs an access code, shown at the end of the installation.
 
 ### Changed
 
-- Prima di segnalare un problema nella rete di casa o nella linea, Proxy TV riprova: con la TV molto carica una risposta
-  può perdersi.
+- The page, the log and the guide are in English. The page is in Italian if the browser is.
+- Before reporting a problem in the home network or on the line, Proxy TV tries again: when the TV is very busy an answer can
+  get lost.
 
 ## [1.2.0] - 2026-12-26
 
 ### Added
 
-- Se il link di un film scade del tutto, Proxy TV cerca lo stesso file (stesso nome e stessa dimensione) tra le altre
-  sorgenti e continua da dove era arrivato.
-- Le sorgenti dei server che hanno dato errori negli ultimi 15 minuti vanno in fondo all'elenco, con la scritta
-  "Server instabile".
-- Pagina di stato, dal telefono o dal PC: velocità, scorta e ultimi problemi. Se il film rallenta dice se dipende dalla
-  rete di casa, dalla linea o dalla sorgente.
+- If the link of a film expires completely, Proxy TV looks for the same file (same name and size) among the other sources and
+  goes on from where it was.
+- Sources on servers that failed in the last 15 minutes go last, marked as unstable.
+- Status page, from a phone or a PC: speed, buffer and latest problems. If the film slows down it says whether the home
+  network, the line or the source is to blame.
 
 ### Changed
 
-- Quando tutte le connessioni rallentano insieme, Proxy TV aspetta invece di riaprirle di continuo.
+- When all connections slow down together, Proxy TV waits instead of reopening them over and over.
 
 ### Fixed
 
-- Il film non si interrompe più quando, a metà visione, il link dell'add-on smette di rispondere: Proxy TV continua con
-  l'indirizzo che funziona e ne chiede uno nuovo solo se serve.
-- Se la sorgente dà errore, Proxy TV riprova per un minuto prima di arrendersi. Prima si fermava dopo pochi secondi.
-- La fine di un file non può più contenere dati di un'altra richiesta, e un blocco lento viene sostituito prima.
-- Una richiesta malformata non chiude più Proxy TV, che comunque riparte da solo in caso di errore.
-- Il registro segnala quando la scorta finisce e quando il film passa a una sola connessione.
-- Con un link lento a rispondere il film usa comunque 3 connessioni, e una connessione ferma viene sempre riaperta.
+- The film no longer stops when the add-on link stops answering halfway: Proxy TV goes on with the address that works and
+  asks for a new one only if needed.
+- If the source fails, Proxy TV keeps trying for a minute before giving up. It used to stop after a few seconds.
+- The end of a file can no longer contain data from another request, and a slow block is replaced earlier.
+- A malformed request no longer closes Proxy TV, which in any case restarts by itself after an error.
+- The log reports when the buffer runs out and when the film falls back to a single connection.
+- With a link that is slow to answer the film still uses 3 connections, and a stalled connection is always reopened.
 
 ## [1.1.0] - 2026-12-25
 
 ### Changed
 
-- Il film si scarica su 3 connessioni, con una scorta fino a 96 MB: un rallentamento breve non ferma più la riproduzione.
-- La memoria usata è fissa: circa 140 MB durante un film, contro i 230 di prima.
+- The film is downloaded over 3 connections, with a buffer of up to 100 MB: a short slowdown no longer stops playback.
+- Memory use is fixed: about 140 MB during a film, down from 230.
 
 ## [1.0.0] - 2026-12-25
 
 ### Added
 
-- Add-on per Stremio che scarica i film dalla TV stessa, al posto del lettore LG.
-- Pagina di configurazione sulla rete di casa.
+- Stremio add-on that downloads films on the TV itself, in place of the LG player.
+- Settings page on the home network.
 
 ### Fixed
 
-- Errore "EPROTO" al salvataggio con alcuni server AIOStreams.
+- "EPROTO" error when saving with some AIOStreams servers.
