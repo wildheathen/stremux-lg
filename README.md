@@ -123,7 +123,10 @@ server:
 node test/test.js
 node test/faults.js
 node test/recovery.js
+sudo env "PATH=$PATH" sh test/install.sh   # the installer, on Linux only
 ```
+
+On GitHub they run by themselves on every change to `main` and on every pull request.
 
 To try your changes on the TV: `./install.sh root@<TV address>` copies the files of this folder.
 

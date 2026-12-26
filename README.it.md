@@ -127,7 +127,10 @@ server finti:
 node test/test.js
 node test/faults.js
 node test/recovery.js
+sudo env "PATH=$PATH" sh test/install.sh   # l'installazione, solo su Linux
 ```
+
+Su GitHub partono da sole a ogni modifica di `main` e a ogni pull request.
 
 Per provare le modifiche sulla TV: `./install.sh root@<indirizzo della TV>` copia i file di questa cartella.
 

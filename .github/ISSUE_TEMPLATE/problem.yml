@@ -1,0 +1,65 @@
+name: Something does not work
+description: The film stops, the installation fails, the sources do not appear
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never paste the address of your add-on here**: it can contain the key of your debrid service.
+        The status page and the log of Stremux do not contain it, so they are safe to share.
+        You can write in English or in Italian.
+  - type: input
+    id: tv
+    attributes:
+      label: TV model and webOS version
+      placeholder: OLED55BX, webOS 5.6
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Stremux version
+      description: It is at the top of the status page, or at the end of the installation.
+      placeholder: 1.3.0
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: What goes wrong
+      options:
+        - The film stops or does not start
+        - The installation fails
+        - The sources do not appear in Stremio
+        - Something else
+    validations:
+      required: true
+  - type: dropdown
+    id: network
+    attributes:
+      label: How the TV is connected
+      options:
+        - Cable
+        - Wi-Fi 5 GHz
+        - Wi-Fi 2.4 GHz
+        - I do not know
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: If it is about a film, add its size and length, and whether it stops always at the same point. No titles needed.
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: Status page
+      description: A screenshot of http://<TV address>:7010 taken while the problem happens.
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: "The last lines of the log, from the TV: tail -n 60 /tmp/stremux.log"
+      render: text
