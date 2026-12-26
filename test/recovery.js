@@ -14,12 +14,12 @@ const answer = (q, r) => {
   const m = /bytes=(\d+)-(\d*)/.exec(q.headers.range || 'bytes=0-'), a = +m[1];
   if (q.url === '/expires') { if (broken) return no(404); r.writeHead(302, { location: '/expires-final' }); return r.end(); }
   if (q.url === '/expires-final') { if (a >= 12 * MB) broken = true; if (broken) return no(403); }
-  if (q.url === '/big') { // 400 MB of zeros
-    r.writeHead(206, { 'content-length': m[2] - a + 1, 'content-range': `bytes ${a}-${m[2]}/${400 * MB}` }); return r.end(Buffer.alloc(m[2] - a + 1));
-  }
   if (q.url === '/dead') return no(404);
   if (q.url === '/faulty') return no(503);
   if (q.url === '/temporary' && !first503++) return no(503);
+  if (q.url === '/big') { // 400 MB of zeros
+    r.writeHead(206, { 'content-length': m[2] - a + 1, 'content-range': `bytes ${a}-${m[2]}/${400 * MB}` }); return r.end(Buffer.alloc(m[2] - a + 1));
+  }
   const body = q.url === '/other' ? wrong : data, b = m[2] ? Math.min(+m[2], body.length - 1) : body.length - 1;
   r.writeHead(206, { 'content-length': b - a + 1, 'content-range': `bytes ${a}-${b}/${body.length}` });
   if (q.url !== '/slow') return r.end(body.slice(a, b + 1));
