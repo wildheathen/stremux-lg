@@ -332,7 +332,15 @@ function proxy(req, res, item) {
 // ---- block proxy: several connections at once and a fixed buffer ----
 // A single connection to the debrid service sometimes collapses for a few seconds: here the film is downloaded in blocks
 // over several connections, and one that stalls is reopened. Blocks are reused, so memory use stays fixed.
-const SEG = 4 * 1024 * 1024, POOL = +process.env.STREMUX_POOL || 24, CONNS = 3, PIECE = 256 * 1024;
+// Number of blocks from the text of /proc/meminfo: 24 (about 100 MB) between 1.2 and 2 GB of RAM, in proportion below and
+// above, never fewer than 12 or more than 48. Only 24, on a TV with about 1.6 GB, was tried with real films.
+function poolSize(meminfo) {
+  const m = /^MemTotal:\s*(\d+) kB/m.exec(meminfo), gb = m ? +m[1] / 1048576 : 0;
+  if (!gb) return 24;
+  return Math.max(12, Math.min(48, Math.floor(24 * (gb < 1.2 ? gb / 1.2 : Math.max(1, gb / 2)))));
+}
+function meminfo() { try { return fs.readFileSync(process.env.STREMUX_MEMINFO || '/proc/meminfo', 'utf8'); } catch (e) { return ''; } }
+const SEG = 4 * 1024 * 1024, POOL = +process.env.STREMUX_POOL || poolSize(meminfo()), CONNS = 3, PIECE = 256 * 1024;
 const SLOW_MS = 2000, SLOW_BYTES = 512 * 1024, GIVE_UP_MS = +process.env.STREMUX_GIVEUP || 60000, RAISE = 8, START_MS = Math.min(IDLE, 10000);
 const pool = { free: [], used: 0 }, clients = new Set();
 function take(held) {
@@ -565,7 +573,7 @@ function status(query) { // the page only asks for the samples it does not have 
   const mb = n => Math.round(n / MB), since = +query.film === filmCount ? +query.since || 0 : 0;
   return {
     playing: stats.open > 0, now: Date.now(), number: filmCount, download_mbps: Math.round(now.down), film_mbps: Math.round(now.play),
-    buffer_mb: mb(now.ready), buffer_s: now.play > 1 ? Math.round(now.ready * 8 / 1e6 / now.play) : null,
+    buffer_mb: mb(now.ready), buffer_max_mb: mb(POOL * SEG), buffer_s: now.play > 1 ? Math.round(now.ready * 8 / 1e6 / now.play) : null,
     full: isFull(), reopened: stats.retries, version: VERSION, events,
     film: film && {
       total_mb: mb(film.total), position_mb: mb(film.pos), downloaded_mb: mb(film.bytes), peak_mbps: Math.round(film.peak),
