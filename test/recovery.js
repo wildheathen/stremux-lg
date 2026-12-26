@@ -4,7 +4,7 @@ const http = require('http'), crypto = require('crypto'), cp = require('child_pr
 const target = process.argv[2] || path.join(__dirname, '..', 'tv', 'server.js');
 const MB = 1024 * 1024, data = crypto.randomBytes(24 * MB + 777), wrong = crypto.randomBytes(24 * MB + 778);
 const A = 'http://127.0.0.1:7131', B = 'http://127.0.0.2:7131';
-let list = [], broken = false, first503 = 0, slowUntil = 0, asked = 0;
+let list = [], broken = false, silent = false, first503 = 0, slowUntil = 0, asked = 0;
 const st = (name, u, filename, size) => ({ name, url: u, behaviorHints: { filename, videoSize: size } });
 const answer = (q, r) => {
   q.url = q.url.replace(/\?.*/, '');
@@ -14,6 +14,11 @@ const answer = (q, r) => {
   const m = /bytes=(\d+)-(\d*)/.exec(q.headers.range || 'bytes=0-'), a = +m[1];
   if (q.url === '/expires') { if (broken) return no(404); r.writeHead(302, { location: '/expires-final' }); return r.end(); }
   if (q.url === '/expires-final') { if (a >= 12 * MB) broken = true; if (broken) return no(403); }
+  if (q.url === '/hangs' || q.url === '/page') { // from 12 MB on: no answer at all, or an error page in place of the film
+    if (a >= 12 * MB) silent = true;
+    if (silent && q.url === '/hangs') return;
+    if (silent) return r.end('<p>Error</p>');
+  }
   if (q.url === '/dead') return no(404);
   if (q.url === '/faulty') return no(503);
   if (q.url === '/temporary' && !first503++) return no(503);
@@ -29,7 +34,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tvr'));
 if (process.getuid && process.getuid() === 0) fs.chownSync(dir, 99, 99);
 const wait = t => new Promise(ok => setTimeout(ok, t));
 let out = ''; const errors = [];
-const get = (p, o, body) => new Promise(ok => { const q = http.request(Object.assign({ host: '127.0.0.1', port: 7130, path: p, agent: false }, o), r => { const c = []; r.on('data', d => c.push(d)); const e = () => ok({ s: r.statusCode, h: r.headers, b: Buffer.concat(c) }); r.on('end', e); r.on('aborted', e); r.on('error', e); }); q.setTimeout(20000, () => q.destroy()); q.on('error', () => ok({ s: 0, h: {}, b: Buffer.alloc(0) })); q.end(body); });
+const get = (p, o, body) => new Promise(ok => { const q = http.request(Object.assign({ host: '127.0.0.1', port: 7130, path: p, agent: false }, o), r => { const c = []; r.on('data', d => c.push(d)); const e = () => ok({ s: r.statusCode, h: r.headers, b: Buffer.concat(c) }); r.on('end', e); r.on('aborted', e); r.on('error', e); }); q.setTimeout(40000, () => q.destroy()); q.on('error', () => ok({ s: 0, h: {}, b: Buffer.alloc(0) })); q.end(body); });
 const start = async env => {
   const s = cp.spawn(process.execPath, [target], { env: Object.assign({}, process.env, { STREMUX_PORT: 7130, STREMUX_DATA: dir, STREMUX_TEST: '1', STREMUX_GIVEUP: 4000, STREMUX_GW: '127.0.0.1', STREMUX_NET: '127.0.0.1:7131' }, env) });
   s.stdout.on('data', d => out += d); s.stderr.on('data', d => out += d);
@@ -60,6 +65,14 @@ const count = (re, from) => (out.slice(from).match(re) || []).length;
   l = await streams(); t = Date.now(); r = await film(l[0].url);
   check('a single 503 at the start: plays without asking for the list again (' + (Date.now() - t) + ' ms)', r.b.equals(data) && asked === 1 && Date.now() - t < 2500);
   srv.kill(); await wait(200); srv = await start(); // server memory cleared
+
+  srv.kill(); await wait(200); srv = await start({ STREMUX_IDLE: 3000, STREMUX_GIVEUP: 30000 });
+  for (const u of ['/hangs', '/page']) {
+    silent = false; list = [st('one', A + u, 'H.mkv', data.length), st('two', B + '/good', 'H.mkv', data.length)];
+    l = await streams(); t = Date.now(); r = await film(l[0].url);
+    check('source that ' + (u === '/page' ? 'turns into an error page' : 'stops answering') + ': goes on with the same file (' + (Date.now() - t) + ' ms)', silent && r.b.equals(data));
+  }
+  srv.kill(); await wait(200); srv = await start();
 
   list = [st('a1', A + '/faulty', 'x.mkv'), st('b1', B + '/good', 'y.mkv'), st('a2', A + '/good', 'z.mkv'), st('b2', B + '/good', 'w.mkv')];
   const names = x => x.map(s => s.name.split('\n')[0]).join(' ');

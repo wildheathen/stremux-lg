@@ -64,6 +64,10 @@ function send(target, method, headers, cb, agents) {
   return r;
 }
 
+function follow(from, to) { // address of a redirect, or null: url.resolve throws on a malformed one, and that would close Stremux
+  try { return url.resolve(from, to); } catch (e) { return null; }
+}
+
 // ---- add-on ----
 function getJson(target, hops) {
   return new Promise((ok, ko) => {
@@ -73,7 +77,9 @@ function getJson(target, hops) {
       if (e) return end(e);
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && (hops || 0) < 5) {
         res.resume();
-        return getJson(url.resolve(target, res.headers.location), (hops || 0) + 1).then(v => end(null, v), end);
+        const to = follow(target, res.headers.location);
+        if (!to) return end(new Error('invalid request'));
+        return getJson(to, (hops || 0) + 1).then(v => end(null, v), end);
       }
       if (res.statusCode !== 200) { res.resume(); return end(new Error('status ' + res.statusCode)); }
       let s = ''; res.setEncoding('utf8');
@@ -188,7 +194,8 @@ function openUp(link, method, headers, state, cb) { // follows redirects and reu
       if (s >= 300 && s < 400 && res.headers.location) {
         res.resume();
         if (hops >= 6) return cb(new Error('too many redirects'));
-        return go(url.resolve(target, res.headers.location), old, hops + 1);
+        const to = follow(target, res.headers.location), bad = new Error('invalid request');
+        return to ? go(to, old, hops + 1) : old ? cb(bad) : failed(bad);
       }
       if (s >= 400 && s !== 416) return failed(null, res);
       if (s < 300) {
@@ -395,7 +402,10 @@ function multi(req, res, item) {
     if (s.got === c.start) {
       suspect(item.u);
       const f = finals.get(item.u);
-      if (f && f.bad && f.linkDown) rescue(item, total);
+      // a source that hangs or sends error pages never counts as down: after a while without data look elsewhere all the same
+      if ((f && f.bad && f.linkDown) || (failSince && Date.now() - failSince > START_MS)) rescue(item, total).then(ok => {
+        if (ok && !closed && s.conn && !s.conn.up) { drop(s.conn); fetch(s); } // still waiting for the old source: move to the new one
+      });
     }
     if (!failSince) failSince = Date.now(); // give up only after a minute without receiving anything
     if (Date.now() - failSince > GIVE_UP_MS) { stats.errors++; note('source lost: ' + reason); return res.destroy(); }

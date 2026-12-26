@@ -5,6 +5,7 @@ const data = crypto.randomBytes(24 * 1024 * 1024 + 12345); let slowDone = false;
 const fake = http.createServer((q, r) => {
   if (q.url === '/a/manifest.json') return r.end(JSON.stringify({ name: 'Fake', resources: ['stream'], types: ['movie'] }));
   if (q.url.startsWith('/a/stream/')) return r.end('{"streams":[{"url":"https://x.example/a.mkv","behaviorHints":{"filename":"\\ud83d broken"}},{"url":"https://x.example/b.mkv"}]}');
+  if (q.url.startsWith('/astray')) { r.writeHead(302, { location: 'http://%zz@x/' }); return r.end(); }
   const m = /bytes=(\d+)-(\d*)/.exec(q.headers.range || 'bytes=0-'), a = +m[1], b = q.url === '/toomuch' ? data.length - 1 : m[2] ? +m[2] : data.length - 1;
   r.writeHead(206, { 'content-length': b - a + 1, 'content-range': `bytes ${a}-${b}/${data.length}` });
   if (q.url === '/slow' && a === 8 * 1024 * 1024 && !slowDone) { // one block at 3 Mbps, above the old threshold of 2
@@ -44,6 +45,8 @@ const check = (name, good) => { console.log((good ? 'ok      ' : 'ERROR   ') + n
   const link = (u, h) => { const t = Buffer.from(JSON.stringify({ u, h: h || {} })).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); return '/p/' + crypto.createHmac('sha256', key).update(t).digest('hex').slice(0, 32) + '/' + t + '/f.mkv'; };
   const f = link('http://127.0.0.1:7121/f');
   await get(link('http://127.0.0.1:7121/f', { 'X-A': 'a\nb' })); await up('header with a line break');
+  await get('/config', { method: 'POST' }, 'u=' + encodeURIComponent('http://127.0.0.1:7121/astray/manifest.json')); await wait(200); await up('add-on with a malformed redirect');
+  await get(link('http://127.0.0.1:7121/astray')); await wait(200); await up('film with a malformed redirect');
   check('reversed range', (await get(f, { headers: { range: 'bytes=10-5' } })).s === 416);
   check('server that sends too much', (await get(link('http://127.0.0.1:7121/toomuch'))).b.equals(data));
   const t0 = Date.now(), l = await get(link('http://127.0.0.1:7121/slow')); check('one slow block: ' + (Date.now() - t0) + ' ms', l.b.equals(data) && Date.now() - t0 < 5000);
