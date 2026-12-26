@@ -1,0 +1,135 @@
+// Expiring source, unstable servers, slowdowns, status page and access code: node test/recovery.js [server.js to test]
+// Ports 7130-7131, addresses 127.0.0.1 and 127.0.0.2 (two different servers).
+const http = require('http'), crypto = require('crypto'), cp = require('child_process'), fs = require('fs'), os = require('os'), path = require('path');
+const target = process.argv[2] || path.join(__dirname, '..', 'tv', 'server.js');
+const MB = 1024 * 1024, data = crypto.randomBytes(24 * MB + 777), wrong = crypto.randomBytes(24 * MB + 778);
+const A = 'http://127.0.0.1:7131', B = 'http://127.0.0.2:7131';
+let list = [], broken = false, silent = false, first503 = 0, slowUntil = 0, asked = 0;
+const st = (name, u, filename, size) => ({ name, url: u, behaviorHints: { filename, videoSize: size } });
+const answer = (q, r) => {
+  q.url = q.url.replace(/\?.*/, '');
+  if (q.url === '/a/manifest.json') return r.end(JSON.stringify({ name: 'Fake', resources: ['stream'], types: ['movie'] }));
+  if (q.url.startsWith('/a/stream/')) { asked++; return r.end(JSON.stringify({ streams: list })); }
+  const no = c => { r.writeHead(c); r.end(); };
+  const m = /bytes=(\d+)-(\d*)/.exec(q.headers.range || 'bytes=0-'), a = +m[1];
+  if (q.url === '/expires') { if (broken) return no(404); r.writeHead(302, { location: '/expires-final' }); return r.end(); }
+  if (q.url === '/expires-final') { if (a >= 12 * MB) broken = true; if (broken) return no(403); }
+  if (q.url === '/hangs' || q.url === '/page') { // from 12 MB on: no answer at all, or an error page in place of the film
+    if (a >= 12 * MB) silent = true;
+    if (silent && q.url === '/hangs') return;
+    if (silent) return r.end('<p>Error</p>');
+  }
+  if (q.url === '/dead') return no(404);
+  if (q.url === '/faulty') return no(503);
+  if (q.url === '/temporary' && !first503++) return no(503);
+  if (q.url === '/big') { // 400 MB of zeros
+    r.writeHead(206, { 'content-length': m[2] - a + 1, 'content-range': `bytes ${a}-${m[2]}/${400 * MB}` }); return r.end(Buffer.alloc(m[2] - a + 1));
+  }
+  const body = q.url === '/other' ? wrong : data, b = m[2] ? Math.min(+m[2], body.length - 1) : body.length - 1;
+  r.writeHead(206, { 'content-length': b - a + 1, 'content-range': `bytes ${a}-${b}/${body.length}` });
+  if (q.url !== '/slow') return r.end(body.slice(a, b + 1));
+  if (a >= 4 * MB && !slowUntil) slowUntil = Date.now() + 5000; // from here on all connections run at 0.4 Mbps for 5 seconds
+  let p = a; const t = setInterval(() => { const e = Math.min(b + 1, p + (Date.now() < slowUntil ? 2500 : 1e6)); r.write(body.slice(p, e)); p = e; if (p > b) { clearInterval(t); r.end(); } }, 50);
+  r.on('close', () => clearInterval(t));
+};
+const fakes = ['127.0.0.1', '127.0.0.2'].map(h => http.createServer(answer).listen(7131, h));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tvr'));
+if (process.getuid && process.getuid() === 0) fs.chownSync(dir, 99, 99);
+const wait = t => new Promise(ok => setTimeout(ok, t));
+let out = ''; const errors = [];
+const get = (p, o, body) => new Promise(ok => { const q = http.request(Object.assign({ host: '127.0.0.1', port: 7130, path: p, agent: false }, o), r => { const c = []; r.on('data', d => c.push(d)); const e = () => ok({ s: r.statusCode, h: r.headers, b: Buffer.concat(c) }); r.on('end', e); r.on('aborted', e); r.on('error', e); }); q.setTimeout(40000, () => q.destroy()); q.on('error', () => ok({ s: 0, h: {}, b: Buffer.alloc(0) })); q.end(body); });
+const start = async env => {
+  const s = cp.spawn(process.execPath, [target], { env: Object.assign({}, process.env, { STREMUX_PORT: 7130, STREMUX_DATA: dir, STREMUX_TEST: '1', STREMUX_GIVEUP: 4000, STREMUX_GW: '127.0.0.1', STREMUX_NET: '127.0.0.1:7131' }, env) });
+  s.stdout.on('data', d => out += d); s.stderr.on('data', d => out += d);
+  for (let i = 0; i < 60; i++) { await wait(150); if ((await get('/')).s) break; }
+  return s;
+};
+const check = (name, good) => { console.log((good ? 'ok      ' : 'ERROR   ') + name); if (!good) errors.push(name); };
+const streams = async () => JSON.parse((await get('/stream/movie/tt1.json')).b).streams;
+const film = u => get(u.replace(/^http:\/\/[^/]+/, ''));
+const count = (re, from) => (out.slice(from).match(re) || []).length;
+(async () => {
+  let srv = await start();
+  await get('/config', { method: 'POST' }, 'u=' + encodeURIComponent(A + '/a/manifest.json'));
+
+  list = [st('one', A + '/expires', 'Film.mkv', data.length), st('fake', B + '/other', 'Film.mkv'), st('other film', B + '/other', 'Other.mkv', wrong.length), st('two', B + '/good', 'Film.mkv', data.length)];
+  let l = await streams(), t = Date.now(), r = await film(l[0].url);
+  check('link and address expired halfway: goes on with the same file (' + (Date.now() - t) + ' ms)', broken && r.b.equals(data));
+
+  list = [st('one', A + '/dead', 'Film.mkv', data.length), st('two', B + '/good', 'Film.mkv', data.length)];
+  l = await streams(); r = await film(l[0].url);
+  check('link already dead at the start: plays the same file from another link', r.s === 206 || r.s === 200 ? r.b.equals(data) : false);
+
+  broken = false; list = [st('one', A + '/expires?alone', 'Alone.mkv', data.length), st('fake', B + '/other', 'Alone.mkv')];
+  l = await streams(); t = Date.now(); r = await film(l[0].url);
+  check('no other link: stops without data from another file (' + r.b.length + ' bytes)', r.b.length < data.length && r.b.equals(data.slice(0, r.b.length)));
+
+  asked = 0; list = [st('one', A + '/temporary', 'P.mkv', data.length)];
+  l = await streams(); t = Date.now(); r = await film(l[0].url);
+  check('a single 503 at the start: plays without asking for the list again (' + (Date.now() - t) + ' ms)', r.b.equals(data) && asked === 1 && Date.now() - t < 2500);
+  srv.kill(); await wait(200); srv = await start(); // server memory cleared
+
+  srv.kill(); await wait(200); srv = await start({ STREMUX_IDLE: 3000, STREMUX_GIVEUP: 30000 });
+  for (const u of ['/hangs', '/page']) {
+    silent = false; list = [st('one', A + u, 'H.mkv', data.length), st('two', B + '/good', 'H.mkv', data.length)];
+    l = await streams(); t = Date.now(); r = await film(l[0].url);
+    check('source that ' + (u === '/page' ? 'turns into an error page' : 'stops answering') + ': goes on with the same file (' + (Date.now() - t) + ' ms)', silent && r.b.equals(data));
+  }
+  srv.kill(); await wait(200); srv = await start();
+
+  list = [st('a1', A + '/faulty', 'x.mkv'), st('b1', B + '/good', 'y.mkv'), st('a2', A + '/good', 'z.mkv'), st('b2', B + '/good', 'w.mkv')];
+  const names = x => x.map(s => s.name.split('\n')[0]).join(' ');
+  l = await streams(); check('order unchanged without errors: ' + names(l), names(l) === 'a1 b1 a2 b2' && !/unstable/i.test(JSON.stringify(l)));
+  await film(l[0].url); l = await streams();
+  check('failing server goes last: ' + names(l), names(l) === 'b1 b2 a1 a2' && l[2].name.endsWith('Unstable server') && !/unstable/i.test(l[0].name));
+
+  const from = out.length; list = [st('one', B + '/slow', 'L.mkv', data.length)];
+  l = await streams(); const going = film(l[0].url); await wait(3500);
+  const now = await get('/status'), live = now.s === 200 ? JSON.parse(now.b) : {}; r = await going;
+  const n = count(/block resumed/g, from);
+  const d = live.film || {}, last = live.samples && live.samples.length ? live.samples[live.samples.length - 1][0] : 0;
+  check('film data: ' + JSON.stringify(d), d.total_mb === Math.round(data.length / 1e6) && d.position_mb <= d.total_mb && d.downloaded_mb > 0 && live.samples.length >= 1);
+  const later = JSON.parse((await get('/status?film=' + live.number + '&since=' + last)).b);
+  check('status: new samples only', later.samples.length > 0 && later.samples.every(x => x[0] > last) && later.playing === false && later.film.total_mb === d.total_mb);
+  check('status: starts over with another film', JSON.parse((await get('/status?film=99&since=' + last)).b).samples.length > later.samples.length);
+  check('all slow together: ' + n + ' connections reopened', r.b.equals(data) && n <= 3);
+  check('diagnosis, the source is to blame', /the line answers well, the source is slow/.test(out.slice(from)));
+  check('status while playing', live.playing === true && typeof live.download_mbps === 'number' && live.events.length > 0);
+
+  const lan = [].concat.apply([], Object.values(os.networkInterfaces())).filter(x => /4/.test(x.family) && !x.internal).map(x => x.address)[0];
+  if (lan) {
+    const o = { host: lan }, s = await get('/status', o), pg = await get('/', o), all = s.b.toString() + pg.b;
+    check('status visible from the home network, without titles or addresses', s.s === 200 && pg.s === 200 && !/\.mkv|7131|tt1|127\.0\.0/.test(all));
+    check('status not readable by other sites', !s.h['access-control-allow-origin']);
+    check('add-on closed to the home network', (await get('/manifest.json', o)).s === 403 && (await get('/stream/movie/tt1.json', o)).s === 403);
+    const code = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'))).code, wrongCode = code === '00000000' ? '11111111' : '00000000';
+    const change = k => get('/config', Object.assign({ method: 'POST' }, o), 'k=' + k + '&u=' + encodeURIComponent(A + '/a/manifest.json')).then(x => x.b.toString());
+    check('access code: shown on the TV only', (await get('/')).b.includes(code) && !pg.b.includes(code) && /name="k"/.test(pg.b));
+    check('access code: wrong or missing is refused', /Wrong access code/.test(await change(wrongCode)) && /Wrong access code/.test(await change('')));
+    check('access code: the right one saves', /Settings saved/.test(await change(code)));
+    for (let i = 0; i < 5; i++) await change(wrongCode);
+    check('access code: locked after 5 wrong ones, not on the TV itself', /Too many wrong codes/.test(await change(code)) && /Settings saved/.test((await get('/config', { method: 'POST' }, 'u=' + encodeURIComponent(A + '/a/manifest.json'))).b));
+  }
+  // buffer size from a fake /proc/meminfo: [memory in kB or whole text, blocks expected, STREMUX_POOL]
+  const mem = path.join(dir, 'meminfo'), sizes = [[1600000, 24], [1677721, 24], [1258292, 24], [1258000, 23], [944000, 18], [400000, 12], [2097152, 24], [3145728, 36], [16000000, 48],
+    ['', 24], ['MemTotal: none', 24], [null, 24], [400000, 30, 30], [1600000, 6, 6]];
+  for (const x of sizes) {
+    srv.kill(); await wait(100); if (fs.existsSync(mem)) fs.unlinkSync(mem);
+    if (x[0] !== null) fs.writeFileSync(mem, typeof x[0] === 'string' ? x[0] : 'MemFree:          300000 kB\nMemTotal:       ' + x[0] + ' kB\nSwapTotal: 9 kB\n');
+    srv = await start(Object.assign({ STREMUX_MEMINFO: mem }, x[2] ? { STREMUX_POOL: x[2] } : {}));
+    const got = JSON.parse((await get('/status')).b).buffer_max_mb;
+    check('buffer with memory ' + JSON.stringify(x[0]) + (x[2] ? ' and STREMUX_POOL=' + x[2] : '') + ': ' + got + ' MB', got === Math.round(x[1] * 4 * MB / 1e6));
+  }
+  srv.kill(); await wait(100); fs.writeFileSync(mem, 'MemTotal: 400000 kB\n'); srv = await start({ STREMUX_MEMINFO: mem });
+  const before = list; list = [st('one', B + '/big', 'M.mkv', 400 * MB)]; l = await streams(); list = before;
+  const paused = http.get(l[0].url, x => x.pause()); paused.on('error', () => {});
+  await wait(1500); const held = JSON.parse((await get('/stats')).b).buffer_mb; paused.abort();
+  check('buffer: the limit is respected (' + held + ' MB)', held === 48);
+  srv.kill(); await wait(200); srv = await start({ STREMUX_NET: '10.255.255.1:443' });
+  slowUntil = 0; const from2 = out.length; await film((await streams())[0].url); await wait(4500);
+  check('diagnosis, the line is to blame', /the Internet does not answer, problem on the line/.test(out.slice(from2)));
+  check('no titles or addresses in the log', !/7131|\.mkv|tt1/.test(out));
+  srv.kill(); fakes.forEach(f => f.close()); await wait(200); fs.readdirSync(dir).forEach(x => fs.unlinkSync(path.join(dir, x))); fs.rmdirSync(dir);
+  if (process.env.VERBOSE) console.log(out);
+  console.log(errors.length ? 'FAILED ' + errors.length : 'ALL OK'); process.exit(errors.length ? 1 : 0);
+})();

@@ -1,14 +1,14 @@
 #!/bin/sh
-# Avvia Proxy TV (vedi server.js) e lo fa ripartire se si chiude. Una sola istanza.
-# Per fermarlo: kill $(cat /tmp/tvfast.pid)
-DIR=${TVFAST_DIR:-/home/root/tvfast}
-NODE=${TVFAST_NODE:-/usr/bin/node}
-RUN=${TVFAST_RUN:-/tmp/tvfast}
+# Starts Stremux (see server.js) and restarts it if it closes. One instance only.
+# To stop it: kill $(cat /tmp/stremux.pid)
+DIR=${STREMUX_DIR:-/home/root/stremux}
+NODE=${STREMUX_NODE:-/usr/bin/node}
+RUN=${STREMUX_RUN:-/tmp/stremux}
 
-if [ "$1" = ciclo ]; then
+if [ "$1" = loop ]; then
     trap 'kill "$N" 2>/dev/null; exit 0' TERM INT
     while :; do
-        if [ "$(wc -c <"$RUN.log")" -gt 500000 ]; then # il registro sta in memoria: non deve crescere
+        if [ "$(wc -c <"$RUN.log")" -gt 500000 ]; then # the log is kept in memory: it must not grow
             tail -n 500 "$RUN.log" >"$RUN.log.tmp" && cat "$RUN.log.tmp" >"$RUN.log"; rm -f "$RUN.log.tmp"
         fi
         "$NODE" "$DIR/server.js" >>"$RUN.log" 2>&1 &
@@ -27,5 +27,5 @@ fi
 mkdir -p "$DIR/data" && chmod 700 "$DIR/data"
 [ "$(id -u)" = 0 ] && chown -R 99:99 "$DIR/data"
 [ -f "$RUN.log" ] || : >"$RUN.log"
-nohup /bin/sh "$DIR/start.sh" ciclo >/dev/null 2>&1 </dev/null &
+nohup /bin/sh "$DIR/start.sh" loop >/dev/null 2>&1 </dev/null &
 echo $! >"$RUN.pid"

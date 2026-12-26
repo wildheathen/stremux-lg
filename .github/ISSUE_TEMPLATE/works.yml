@@ -1,0 +1,53 @@
+name: It works on my TV
+description: Add your model to the list of the TVs where Stremux works
+title: "Works on: "
+labels: [documentation]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you! **Never paste the address of your add-on here**: it can contain the key of your debrid service.
+  - type: input
+    id: tv
+    attributes:
+      label: TV model and webOS version
+      placeholder: OLED55BX, webOS 5.6
+    validations:
+      required: true
+  - type: input
+    id: node
+    attributes:
+      label: Node version
+      description: "From the TV: node --version"
+      placeholder: v8.12.0
+  - type: input
+    id: version
+    attributes:
+      label: Stremux version
+      placeholder: 1.3.0
+    validations:
+      required: true
+  - type: input
+    id: bitrate
+    attributes:
+      label: Heaviest film played without stops
+      description: Size and length are enough. No title needed.
+      placeholder: 84 GB, 2 hours
+    validations:
+      required: true
+  - type: dropdown
+    id: network
+    attributes:
+      label: How the TV is connected
+      options:
+        - Cable
+        - Wi-Fi 5 GHz
+        - Wi-Fi 2.4 GHz
+        - I do not know
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: For example, how the same film played without Stremux.
