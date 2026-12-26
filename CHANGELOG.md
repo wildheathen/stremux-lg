@@ -20,6 +20,11 @@
 - Before reporting a problem in the home network or on the line, Stremux tries again: when the TV is very busy an answer can
   get lost.
 
+### Fixed
+
+- A film goes on from another link when its source hangs or sends error pages, a malformed redirect no longer closes
+  Stremux, and an interrupted update or a full disk no longer leaves it broken.
+
 ## [1.2.0] - 2026-12-26
 
 ### Added
