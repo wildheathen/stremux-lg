@@ -64,6 +64,34 @@ function send(target, method, headers, cb, agents) {
   return r;
 }
 
+// ---- details for the log: server names, never links, keys or titles ----
+const serverName = link => { try { return (url.parse(link).hostname || '?').replace(/[^.]{24,}/g, '…'); } catch (e) { return '?'; } };
+const mark = link => crypto.createHash('sha1').update(link).digest('hex').slice(0, 6); // tells whether the same address comes back
+function excerpt(text, name) { // what an error page says
+  let t = text.replace(/<(style|script)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]*>/g, ' ')
+    .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<link>').replace(/\S+\.(mkv|mp4|avi|m2ts|ts)\b/gi, '<file>')
+    .replace(/((token|key|password|secret|auth)\w*["']?\s*[:=]\s*["']?)[^\s"',&}]+/gi, '$1<hidden>')
+    .replace(/[\w.+-]+@[\w-]+\.\w+/g, '<mail>').replace(/\b\d{1,3}(\.\d{1,3}){3}\b|\b([0-9a-f]{1,4}:){4,}[0-9a-f:]+/gi, '<ip>')
+    .replace(/[A-Za-z0-9_+=\/-]{20,}/g, '<…>');
+  String(name || '').split(/[^A-Za-z\u00c0-\u00ff0-9]+/).forEach(w => { if (w.length > 2) t = t.replace(new RegExp(w, 'gi'), '…'); });
+  return t.replace(/\s+/g, ' ').trim().slice(0, 160);
+}
+// Reads the start of an error answer, then hands over an identical one: it may still have to reach the player
+function explain(res, ok) {
+  const parts = []; let size = 0, done = false;
+  const end = () => {
+    if (done) return; done = true; clearTimeout(t);
+    const body = Buffer.concat(parts), copy = new PassThrough();
+    copy.statusCode = res.statusCode;
+    copy.headers = Object.assign({}, res.headers, { 'content-length': String(body.length) });
+    delete copy.headers['transfer-encoding'];
+    copy.end(body); ok(copy, body.toString());
+  };
+  const t = setTimeout(() => { res.destroy(); end(); }, 1500);
+  res.on('data', d => { parts.push(d); size += d.length; if (size > 4096) { res.destroy(); end(); } });
+  res.on('end', end); res.on('aborted', end); res.on('error', end); res.on('close', end);
+}
+
 function follow(from, to) { // address of a redirect, or null: url.resolve throws on a malformed one, and that would close Stremux
   try { return url.resolve(from, to); } catch (e) { return null; }
 }
@@ -164,13 +192,17 @@ function suspect(link) { // called when a connection closes without having deliv
 }
 function healthy(link) { const c = finals.get(link); if (c) c.fails = 0; }
 
-function openUp(link, method, headers, state, cb) { // follows redirects and reuses the final address
-  const c = finals.get(link);
+function openUp(link, method, headers, state, cb, name) { // follows redirects and reuses the final address
+  const c = finals.get(link), chain = [];
   let triedOld = false, triedLink = false;
   const mayAsk = () => !triedLink && (!c || Date.now() - c.asked > ASK_MS);
   const go = (target, old, hops) => {
     if (state.closed) return;
     if (old) triedOld = true; else triedLink = true;
+    if (!hops) chain.length = 0;
+    chain.push(serverName(target));
+    const refused = what => log('link failed: ' + (old ? 'address used before' : 'add-on link') + ', ' + chain.join(' -> ')
+      + ' (address #' + mark(target) + '), ' + what);
     let answered = false;
     const failed = (e, res) => { // try the other way, if there is one left
       if (state.closed) { if (res) res.destroy(); return; }
@@ -189,7 +221,7 @@ function openUp(link, method, headers, state, cb) { // follows redirects and reu
     };
     state.req = request(target, method, headers, (e, res) => {
       if (answered) return; answered = true;
-      if (e) return old ? cb(e) : failed(e);
+      if (e) { if (!state.closed) refused(why(e)); return old ? cb(e) : failed(e); }
       const s = res.statusCode;
       if (s >= 300 && s < 400 && res.headers.location) {
         res.resume();
@@ -197,7 +229,10 @@ function openUp(link, method, headers, state, cb) { // follows redirects and reu
         const to = follow(target, res.headers.location), bad = new Error('invalid request');
         return to ? go(to, old, hops + 1) : old ? cb(bad) : failed(bad);
       }
-      if (s >= 400 && s !== 416) return failed(null, res);
+      if (s >= 400 && s !== 416) return explain(res, (copy, body) => {
+        if (!state.closed) refused('status ' + s + ': ' + excerpt(body, name));
+        failed(null, copy);
+      });
       if (s < 300) {
         if (old) { c.bad = false; c.u = target; }
         else {
@@ -228,8 +263,10 @@ function rescue(item, total) {
       return usable(st) && st.url !== item.u && b.filename === item.n && (!size || !b.videoSize || b.videoSize === size) && JSON.stringify(headersOf(st)) === mine;
     });
     const list = same.filter(st => hostOf(st.url) !== bad).concat(same.filter(st => hostOf(st.url) === bad)).slice(0, 4);
-    const tryNext = i => i >= list.length ? false : probe(list[i].url, item.h, size).then(u => {
-      if (!u) return tryNext(i + 1);
+    const named = all.filter(st => { const b = (st && st.behaviorHints) || {}; return b.filename === item.n && (!size || !b.videoSize || b.videoSize === size); }).length;
+    log('same file: ' + all.length + ' sources listed, ' + named + ' with the same name and size, ' + same.length + ' on another link');
+    const tryNext = i => i >= list.length ? false : probe(list[i].url, item.h, size, item.n).then(u => {
+      if (!u) { log('copy ' + (i + 1) + ' of ' + list.length + ' on ' + serverName(list[i].url) + ' does not answer with the same file'); return tryNext(i + 1); }
       finals.set(item.u, { u, bad: false, fails: 0, asked: 0 });
       note('broken source replaced with the same file from another link');
       return true;
@@ -240,7 +277,7 @@ function rescue(item, total) {
   rescues.set(item.u, { t: Date.now(), p });
   return p;
 }
-function probe(link, h, size) { // returns the final address if the file answers and has the same size
+function probe(link, h, size, name) { // returns the final address if the file answers and has the same size
   return new Promise(ok => {
     const state = { closed: false, req: null };
     const end = v => { clearTimeout(t); state.closed = true; if (state.req) state.req.abort(); ok(v); };
@@ -250,7 +287,7 @@ function probe(link, h, size) { // returns the final address if the file answers
       const cr = !e && up.statusCode === 206 && /\/(\d+)$/.exec(up.headers['content-range'] || '');
       if (up) up.destroy();
       end(cr && (!size || +cr[1] === size) ? finals.get(link).u : null);
-    });
+    }, name);
   });
 }
 
@@ -329,9 +366,11 @@ function proxy(req, res, item) {
       up.on('error', x => lost(why(x)));
       up.on('close', () => lost('closed'));
       // the idle timeout only counts when we are the ones waiting for the source
-      up.socket.removeAllListeners('timeout');
-      up.socket.setTimeout(IDLE, () => { if (!up.isPaused()) up.destroy(); }); // the event never reaches 'up'
-    });
+      if (up.socket) { // an error answer rebuilt by explain() has none: it is all here already
+        up.socket.removeAllListeners('timeout');
+        up.socket.setTimeout(IDLE, () => { if (!up.isPaused()) up.destroy(); }); // the event never reaches 'up'
+      }
+    }, item.n);
   }
   pull();
 }
@@ -348,8 +387,9 @@ function poolSize(meminfo) {
 }
 function meminfo() { try { return fs.readFileSync(process.env.STREMUX_MEMINFO || '/proc/meminfo', 'utf8'); } catch (e) { return ''; } }
 const SEG = 4 * 1024 * 1024, POOL = +process.env.STREMUX_POOL || poolSize(meminfo()), CONNS = 3, PIECE = 256 * 1024;
-const SLOW_MS = 2000, SLOW_BYTES = 512 * 1024, GIVE_UP_MS = +process.env.STREMUX_GIVEUP || 60000, RAISE = 8, START_MS = Math.min(IDLE, 10000);
+const SLOW_MS = 2000, SLOW_BYTES = 512 * 1024, HEAD_MS = 1500, GIVE_UP_MS = +process.env.STREMUX_GIVEUP || 60000, RAISE = 8, START_MS = Math.min(IDLE, 10000);
 const pool = { free: [], used: 0 }, clients = new Set();
+let requests = 0;
 function take(held) {
   if (held >= 4 && pool.used >= POOL) return null; // every request is guaranteed 4 blocks
   pool.used++;
@@ -373,10 +413,15 @@ function multi(req, res, item) {
   let next = +range[1], end = range[2] ? +range[2] : Infinity, total = 0;
   let active = 0, conns = 1, held = 0, failSince = 0, good = 0, usual = 0, emptyAt = 0, waiting = 0, moved = 0, headed = false, closed = false, rescued = false;
 
+  const id = ++requests, opened = Date.now(), inMB = n => Math.round(n / 1e6);
+  let delivered = 0, lost = false;
+  const trace = s => { if (s && s.held > 1000) note('one block held up the film for ' + (s.held / 1000).toFixed(1) + ' s'); };
   const drop = c => { c.closed = true; if (c.up) c.up.destroy(); if (c.req) c.req.abort(); };
   const cleanup = () => {
     if (closed) return; closed = true;
-    clearInterval(watch); clients.delete(me);
+    clearInterval(watch); clients.delete(me); trace(segs[0]);
+    if (headed) log('request ' + id + ' closed after ' + ((Date.now() - opened) / 1000).toFixed(1) + ' s: ' + inMB(delivered) + ' MB sent, '
+      + (lost ? 'source lost' : next > end && !segs.length ? 'complete' : 'closed by the player'));
     segs.concat(Array.from(leaving)).forEach(s => { if (s.conn) drop(s.conn); clearTimeout(s.timer); if (s.buf) { give(s.buf); s.buf = null; } });
     agents['http:'].destroy(); agents['https:'].destroy();
     if (headed) stats.open--;
@@ -390,7 +435,7 @@ function multi(req, res, item) {
       const buf = take(held);
       if (!buf) return;
       held++;
-      const s = { from: next, len: Math.min(SEG, end - next + 1), buf, got: 0, sent: 0, acked: 0, tries: 0, conn: null, timer: null };
+      const s = { from: next, len: Math.min(SEG, end - next + 1), buf, got: 0, sent: 0, acked: 0, tries: 0, held: 0, conn: null, timer: null };
       next += s.len; segs.push(s); active++;
       fetch(s);
     }
@@ -416,11 +461,13 @@ function multi(req, res, item) {
       });
     }
     if (!failSince) failSince = Date.now(); // give up only after a minute without receiving anything
-    if (Date.now() - failSince > GIVE_UP_MS) { stats.errors++; note('source lost: ' + reason); return res.destroy(); }
+    if (Date.now() - failSince > GIVE_UP_MS) { stats.errors++; note('source lost: ' + reason); lost = true; return res.destroy(); }
     if (reason === 'status 429') { good = 0; if (conns > 1) conns--; } // the service does not like this many connections
     stats.retries++; s.tries++;
-    log('block resumed: ' + reason);
-    s.timer = setTimeout(() => fetch(s), reason === 'slow' ? 0 : Math.min(200 * s.tries, 1500));
+    const f = finals.get(item.u);
+    log('block resumed: ' + reason + ' (block at ' + inMB(s.from) + ' MB' + (s === segs[0] ? ', the one the player waits for' : '') + ', attempt ' + s.tries
+      + ', ' + (s.got >> 10) + ' of ' + (s.len >> 10) + ' KB, ' + ((Date.now() - c.t0) / 1000).toFixed(1) + ' s, server ' + serverName(f ? f.u : item.u) + ')');
+    s.timer = setTimeout(() => fetch(s), reason === 'slow' || reason === 'holding up the film' ? 0 : Math.min(200 * s.tries, 1500));
   }
 
   function fetch(s) {
@@ -442,6 +489,7 @@ function multi(req, res, item) {
         ['content-type', 'last-modified', 'etag'].forEach(k => { if (up.headers[k]) out[k] = up.headers[k]; });
         if (req.headers.range) out['Content-Range'] = 'bytes ' + s.from + '-' + end + '/' + total;
         res.writeHead(req.headers.range ? 206 : 200, out);
+        log('request ' + id + ': from ' + inMB(s.from) + ' MB of ' + inMB(total) + ' MB');
         conns = CONNS; schedule(); calibrate();
       } else if (+cr[3] !== total) return retry(s, c, 'file changed');
       up.on('data', d => {
@@ -459,9 +507,9 @@ function multi(req, res, item) {
         }
         pump();
       });
-      const lost = reason => () => retry(s, c, reason);
-      up.on('end', lost('cut off')); up.on('aborted', lost('cut off')); up.on('close', lost('cut off')); up.on('error', lost('cut off'));
-    });
+      const cut = () => retry(s, c, 'cut off');
+      up.on('end', cut); up.on('aborted', cut); up.on('close', cut); up.on('error', cut);
+    }, item.n);
   }
 
   function pump() {
@@ -475,10 +523,10 @@ function multi(req, res, item) {
       const last = s.sent + n >= s.len;
       const piece = s.buf.slice(s.sent, s.sent + n);
       s.sent += n; waiting += n; moved = Date.now();
-      if (last) { segs.shift(); leaving.add(s); }
+      if (last) { segs.shift(); leaving.add(s); trace(s); }
       res.write(piece, err => {
         if (err || closed) return; // cleanup() takes care of closing
-        waiting -= n; s.acked += n; stats.out += n;
+        waiting -= n; s.acked += n; stats.out += n; delivered += n;
         if (s.acked >= s.len) { leaving.delete(s); give(s.buf); s.buf = null; held--; clients.forEach(x => x.schedule()); }
         // end only once the data is sent: Node 8 emits 'finish' at once and the blocks would be reused too early
         if (!segs.length && !leaving.size && next > end) return res.end();
@@ -489,13 +537,27 @@ function multi(req, res, item) {
 
   // Current speed of a connection, in bytes per millisecond; undefined if it is too early to tell
   const rate = (c, s, now) => now - c.t > 500 ? (s.got - c.mark) / (now - c.t) : c.rate;
+  // The player is waiting for the first block while at least a whole block is already downloaded behind it
+  const heldUp = () => segs.length > 1 && segs[0].got === segs[0].sent && waiting < PIECE && segs.reduce((n, s) => n + s.got - s.sent, 0) >= SEG;
+  let ticked = Date.now();
   const watch = setInterval(() => { // reopens connections that stalled or are much slower than the others
-    const now = Date.now(), min = SLOW_BYTES / SLOW_MS;
+    const now = Date.now(), min = SLOW_BYTES / SLOW_MS, held = headed && heldUp();
+    if (held) segs[0].held += now - ticked;
+    ticked = now;
     if (emptyAt && headed && now - emptyAt > 1000) diagnose('buffer empty');
     segs.forEach(s => {
       const c = s.conn;
       if (!c) return;
       if (!headed) { if (now - c.t > START_MS) retry(s, c, 'no answer'); return; } // at the start the link may be slow
+      // A block that holds up the film gets little patience, however many times it has been reopened already. Only once the
+      // source has answered: a slow answer is left to the rule below, which waits longer every time.
+      if (s === segs[0] && held && c.up) {
+        if (!c.since) { c.since = now; c.from = s.got; }
+        else if (now - c.since >= HEAD_MS) {
+          if ((s.got - c.from) / (now - c.since) <= usual / 2) return retry(s, c, 'holding up the film');
+          c.since = now; c.from = s.got;
+        }
+      } else c.since = 0;
       // if all of them slow down together the problem is upstream: reopening them at once would only waste time
       const others = segs.filter(x => x !== s && x.conn && rate(x.conn, x, now) !== undefined).map(x => rate(x.conn, x, now));
       const allSlow = others.length > 0 && others.every(v => v < min);
@@ -508,7 +570,12 @@ function multi(req, res, item) {
       if (!allSlow || ++c.slow >= 3) retry(s, c, 'slow');
     });
   }, 250);
-  const me = { schedule, ready: () => segs.reduce((n, s) => n + s.got - s.sent, waiting),
+  const ready = () => { // what the player can get right now: the blocks in a row, up to the first incomplete one
+    let n = waiting;
+    for (const s of segs) { n += s.got - s.sent; if (s.got < s.len) break; }
+    return n;
+  };
+  const me = { schedule, ready,
     info: () => headed ? { total, pos: segs.length ? segs[0].from + segs[0].sent : next, moved } : null };
   clients.add(me);
   schedule();
@@ -552,9 +619,9 @@ function diagnose(what) {
 }
 // The current film and its history, for the status page. One sample every 2 seconds, 10 minutes at most:
 // [time, buffer MB, download Mbps, film Mbps]. All in memory: it starts over with another film.
-const TICK_MS = 2000, SAMPLES = 300, MB = 1e6;
+const TICK_MS = 2000, SAMPLES = 300, MB = 1e6, NOTE_MS = 10000;
 const now = { t: Date.now(), bytes: 0, out: 0, down: 0, play: 0, ready: 0 };
-let film = null, series = [], filmCount = 0;
+let film = null, series = [], filmCount = 0, noted = 0;
 function sample() {
   const t = Date.now(), ms = Math.max(1, t - now.t), mbps = n => n * 8 / 1000 / ms;
   const smooth = (old, v, k) => old < 1 ? v : old * k + v * (1 - k); // moving average, starting from the first real value
@@ -566,13 +633,18 @@ function sample() {
   now.ready = main ? main.c.ready() : 0;
   if (main) {
     if (!film || film.total !== main.i.total) {
-      film = { total: main.i.total, bytes0: now.bytes, retries0: stats.retries, peak: 0, low: null, full: false }; series = []; filmCount++;
+      film = { total: main.i.total, bytes0: now.bytes, retries0: stats.retries, peak: 0, low: null, full: false }; series = []; filmCount++; noted = 0;
     }
     film.pos = main.i.pos; film.bytes = stats.bytes - film.bytes0; film.retries = stats.retries - film.retries0;
     film.peak = Math.max(film.peak, now.down);
     if (isFull()) film.full = true;
     if (film.full) film.low = film.low === null ? now.ready : Math.min(film.low, now.ready); // the initial filling does not count
     series.push([t, Math.round(now.ready / MB), Math.round(now.down), Math.round(now.play)]);
+    if (t - noted >= NOTE_MS) { // the page only keeps 10 minutes: the log keeps the whole film
+      noted = t;
+      log('film at ' + Math.round(film.pos / MB) + ' of ' + Math.round(film.total / MB) + ' MB: buffer ' + Math.round(now.ready / MB) + ' MB, download '
+        + Math.round(now.down) + ' Mbps, player ' + Math.round(now.play) + ' Mbps, reopened ' + film.retries);
+    }
     if (series.length > SAMPLES) series.shift();
   }
   now.t = t; now.bytes = stats.bytes; now.out = stats.out;

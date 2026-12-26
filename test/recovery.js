@@ -4,7 +4,7 @@ const http = require('http'), crypto = require('crypto'), cp = require('child_pr
 const target = process.argv[2] || path.join(__dirname, '..', 'tv', 'server.js');
 const MB = 1024 * 1024, data = crypto.randomBytes(24 * MB + 777), wrong = crypto.randomBytes(24 * MB + 778);
 const A = 'http://127.0.0.1:7131', B = 'http://127.0.0.2:7131';
-let list = [], broken = false, silent = false, first503 = 0, slowUntil = 0, asked = 0;
+let list = [], broken = false, silent = false, first503 = 0, slowUntil = 0, asked = 0, cuts = 0, heldUntil = 0, lates = 0;
 const st = (name, u, filename, size) => ({ name, url: u, behaviorHints: { filename, videoSize: size } });
 const answer = (q, r) => {
   q.url = q.url.replace(/\?.*/, '');
@@ -22,6 +22,22 @@ const answer = (q, r) => {
   if (q.url === '/dead') return no(404);
   if (q.url === '/faulty') return no(503);
   if (q.url === '/temporary' && !first503++) return no(503);
+  if (q.url === '/cuts' && a >= 8 * MB && a < 12 * MB && ++cuts <= 5) { // one block: cut off four times, then it stalls
+    r.writeHead(206, { 'content-length': +m[2] - a + 1, 'content-range': `bytes ${a}-${m[2]}/${data.length}` });
+    return r.write(data.slice(a, a + 256 * 1024), () => { if (cuts < 5) r.destroy(); });
+  }
+  if (q.url === '/held' && a >= 8 * MB && a < 12 * MB) { // one block gets no answer for 7 seconds
+    if (!heldUntil) heldUntil = Date.now() + 7000;
+    if (Date.now() < heldUntil) return;
+  }
+  if (q.url === '/late' && a >= 8 * MB && a < 12 * MB) { // one block: cut off once, then every answer takes 5 seconds
+    const head = () => r.writeHead(206, { 'content-length': +m[2] - a + 1, 'content-range': `bytes ${a}-${m[2]}/${data.length}` });
+    if (!lates++) { head(); return r.write(data.slice(a, a + 256 * 1024), () => r.destroy()); }
+    return void setTimeout(() => { if (!r.destroyed) { head(); r.end(data.slice(a, +m[2] + 1)); } }, 5000);
+  }
+  // a link that always leads to the same refused address, as a resolver with an old link does
+  if (q.url === '/stale') { r.writeHead(307, { location: B + '/stale-cdn?token=SECRETSECRETSECRETSECRET1234' }); return r.end(); }
+  if (q.url === '/stale-cdn') { r.writeHead(400, { 'content-type': 'text/html' }); return r.end('<html><style>p{}</style><h1>Invalid Presigned Token</h1><p>Get a new link for Zebra.Title.mkv at https://cdn.example/a?token=SECRETSECRETSECRETSECRET1234 (your address 10.1.2.3)</p></html>'); }
   if (q.url === '/big') { // 400 MB of zeros
     r.writeHead(206, { 'content-length': m[2] - a + 1, 'content-range': `bytes ${a}-${m[2]}/${400 * MB}` }); return r.end(Buffer.alloc(m[2] - a + 1));
   }
@@ -47,6 +63,10 @@ const start = async env => {
 const check = (name, good) => { console.log((good ? 'ok      ' : 'ERROR   ') + name); if (!good) errors.push(name); };
 const streams = async () => JSON.parse((await get('/stream/movie/tt1.json')).b).streams;
 const film = u => get(u.replace(/^http:\/\/[^/]+/, ''));
+const timed = u => new Promise(ok => { // as film(), with the longest wait for data
+  http.get(u, r => { let last = Date.now(), gap = 0; const c = [], end = () => ok({ b: Buffer.concat(c), gap });
+    r.on('data', d => { const n = Date.now(); gap = Math.max(gap, n - last); last = n; c.push(d); }); r.on('end', end); r.on('aborted', end); });
+});
 const count = (re, from) => (out.slice(from).match(re) || []).length;
 (async () => {
   let srv = await start();
@@ -75,6 +95,33 @@ const count = (re, from) => (out.slice(from).match(re) || []).length;
     l = await streams(); t = Date.now(); r = await film(l[0].url);
     check('source that ' + (u === '/page' ? 'turns into an error page' : 'stops answering') + ': goes on with the same file (' + (Date.now() - t) + ' ms)', silent && r.b.equals(data));
   }
+  srv.kill(); await wait(200); srv = await start();
+
+  // the block the player is waiting for stalls, with the following ones already downloaded
+  srv.kill(); await wait(200); srv = await start({ STREMUX_GIVEUP: 30000 });
+  const stuck = out.length; list = [st('one', B + '/cuts', 'C.mkv', data.length)];
+  l = await streams(); r = await timed(l[0].url);
+  check('block stalled after many retries: reopened soon (longest wait ' + r.gap + ' ms)', r.b.equals(data) && cuts > 5 && r.gap < 4000);
+  check('the wait for one block is in the log', /one block held up the film for/.test(out.slice(stuck)));
+  await wait(300);
+  const told = out.slice(stuck);
+  check('log: each block resumed says which, how far it was and from which server', /block resumed: cut off \(block at 8 MB, the one the player waits for, attempt 2, 512 of 4096 KB, [\d.]+ s, server 127\.0\.0\.2\)/.test(told));
+  check('log: a request is followed from start to end', /request \d+: from 0 MB of 25 MB/.test(told) && /request \d+ closed after [\d.]+ s: 25 MB sent, complete/.test(told));
+  check('log: the film is noted while it plays', /film at \d+ of 25 MB: buffer \d+ MB, download \d+ Mbps, player \d+ Mbps, reopened \d+/.test(told));
+  const dead = out.length; list = [st('one', A + '/stale', 'Zebra.Title.mkv', data.length)];
+  l = await streams(); r = await film(l[0].url); await wait(200);
+  const said = out.slice(dead);
+  check('refused link: the player gets the answer of the source', r.s === 400 && /Invalid Presigned Token/.test(r.b));
+  check('refused link: the log says who refuses it and why', /link failed: add-on link, 127\.0\.0\.1 -> 127\.0\.0\.2 \(address #[0-9a-f]{6}\), status 400: Invalid Presigned Token/.test(said));
+  check('refused link: the log says how many copies were found', /same file: 1 sources listed, 1 with the same name and size, 0 on another link/.test(said));
+  check('refused link: no keys, links or titles in the log', !/SECRET|https?:\/\/|token=|Zebra|10\.1\.2\.3|\.mkv/.test(said));
+  list = [st('one', B + '/held', 'D.mkv', data.length)];
+  l = await streams(); const waited = timed(l[0].url); await wait(5000);
+  const held5 = JSON.parse((await get('/status')).b).buffer_mb; r = await waited;
+  check('buffer: only what the player can get now is counted (' + held5 + ' MB)', r.b.equals(data) && held5 <= 1);
+  list = [st('one', B + '/late', 'E.mkv', data.length)];
+  l = await streams(); t = Date.now(); r = await film(l[0].url);
+  check('block that is slow to answer: still arrives (' + (Date.now() - t) + ' ms)', r.b.equals(data));
   srv.kill(); await wait(200); srv = await start();
 
   list = [st('a1', A + '/faulty', 'x.mkv'), st('b1', B + '/good', 'y.mkv'), st('a2', A + '/good', 'z.mkv'), st('b2', B + '/good', 'w.mkv')];

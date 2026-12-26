@@ -135,7 +135,7 @@ Se una sorgente si guasta:
 - **Le sorgenti non compaiono sulla TV**: controllare che `http://<indirizzo della TV>:7010` si apra. Se non si apre, ripetere
   l'installazione.
 - **Il film si ferma ancora**: guardare gli ultimi eventi nella pagina di stato mentre succede.
-- Il registro è `/tmp/stremux.log` sulla TV. Non contiene titoli o indirizzi, quindi si può allegare a una segnalazione.
+- Il registro è `/tmp/stremux.log` sulla TV. Non contiene titoli, link o chiavi, quindi si può allegare a una segnalazione. Nomina però i server che hanno risposto, da cui si capisce quali servizi si usano.
 
 ## Sviluppo
 
