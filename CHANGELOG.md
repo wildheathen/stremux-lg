@@ -24,6 +24,8 @@
 
 - A film goes on from another link when its source hangs or sends error pages, a malformed redirect no longer closes
   Stremux, and an interrupted update or a full disk no longer leaves it broken.
+- A single block that arrives too slowly no longer holds up the film for long. The buffer now counts only what the player
+  can get right away, and the log says when one block made the film wait.
 
 ## [1.2.0] - 2026-12-26
 
