@@ -130,7 +130,7 @@ If a source breaks:
 - **Stremio Web cannot add it**: the terminal window of step 1 must be open. Use Chrome, Edge or Firefox.
 - **The sources do not appear on the TV**: check that `http://<TV address>:7010` opens. If it does not, install again.
 - **The film still stops**: look at the latest events on the status page while it happens.
-- The log is `/tmp/stremux.log` on the TV. It contains no titles or addresses, so you can attach it to an issue.
+- The log is `/tmp/stremux.log` on the TV. It contains no titles, links or keys, so you can attach it to an issue. It does name the servers that answered, which shows what services you use.
 
 ## Development
 
