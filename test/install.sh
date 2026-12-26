@@ -9,6 +9,8 @@ chmod 755 "$T"; cd "$T" || exit 1
 mkdir -p bin web src stremux-lg-main brew/init.d
 cp -r "$HERE/tv" "$HERE/install.sh" src/; cp -r src/* stremux-lg-main/; tar czf web/main.tgz stremux-lg-main
 printf '#!/bin/sh\nshift\nexec sh -c "$*"\n' >bin/ssh; printf '#!/bin/sh\necho 6\n' >bin/node6; chmod 755 bin/ssh bin/node6
+# a disk that fills up while server.js is being copied, with FULL=1
+printf '#!/bin/sh\ncase "$FULL$1" in 1*/server.js) head -c 1000 "$1" >"$2"; echo "cp: No space left on device" >&2; exit 1;; esac\nexec /bin/cp "$@"\n' >bin/cp; chmod 755 bin/cp
 export PATH="$T/bin:$PATH" SOURCE=http://127.0.0.1:7199/main.tgz
 export STREMUX_DIR="$T/stremux" STREMUX_RUN="$T/run" STREMUX_BREW="$T/brew" STREMUX_NODE="$(command -v node)"
 
@@ -53,9 +55,16 @@ yes "it runs and starts with the TV" 'page | grep -q "<title>Stremux" && [ -x br
 P=$(cat run.pid); C=$(cat stremux/data/config.json)
 sh <src/install.sh >out 2>&1; check "again: up to date" $? 0 "Already up to date"
 yes "again: not restarted" '[ "$P" = "$(cat run.pid)" ]'
+chmod 644 stremux/start.sh # an installation interrupted before the end
+sh <src/install.sh >out 2>&1; check "after an interrupted installation: repaired" $? 0 "is running"
+yes "after an interrupted installation: starts with the TV" '[ -x stremux/start.sh ]'
 echo '<!-- new -->' >>src/tv/page.html
 sh src/install.sh root@tv >out 2>&1; check "update from a PC" $? 0 "is running"
 yes "update: new page, same settings" 'page | grep -q "<!-- new -->" && [ "$C" = "$(cat stremux/data/config.json)" ]'
+
+cat stremux/server.js >before.js; echo '// new' >>src/tv/server.js
+FULL=1 sh src/install.sh root@tv >out 2>&1; check "disk full: no update" $? 1 "No space left"
+yes "disk full: the version in use is intact" 'cmp -s before.js stremux/server.js && page | grep -q "<title>Stremux" && [ -z "$(find stremux brew -name "*.new")" ]'
 
 node film.js & FILM=$!
 sleep 2; P=$(cat run.pid); echo '<!-- newer -->' >>src/tv/page.html

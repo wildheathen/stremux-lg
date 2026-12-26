@@ -25,7 +25,10 @@ stop() {
 }
 same() {
     for f in server.js page.html start.sh; do cmp -s "$NEW/tv/$f" "$DIR/$f" || return 1; done
-    cmp -s "$NEW/tv/91-stremux" "$HOOK"
+    cmp -s "$NEW/tv/91-stremux" "$HOOK" && [ -x "$HOOK" ] && [ -x "$DIR/start.sh" ]
+}
+copy() { # file, destination, mode: a complete copy next to the destination, not in use yet
+    cp "$1" "$2.new" && chown 0:0 "$2.new" && chmod "$3" "$2.new"
 }
 
 main() { # all in functions: if the download of this script is cut off, nothing runs
@@ -62,9 +65,16 @@ main() { # all in functions: if the download of this script is cut off, nothing 
     else
         idle
         mkdir -p "$DIR" "$BREW/init.d"
-        for f in server.js page.html start.sh; do cp "$NEW/tv/$f" "$DIR/$f"; chmod 644 "$DIR/$f"; chown 0:0 "$DIR/$f"; done
-        cp "$NEW/tv/91-stremux" "$HOOK"; chown 0:0 "$HOOK"; chmod 755 "$HOOK" "$DIR/start.sh"
+        # the files in use are replaced only when all the copies are complete: a full disk leaves the old version working
+        copy "$NEW/tv/server.js" "$DIR/server.js" 644 && copy "$NEW/tv/page.html" "$DIR/page.html" 644 &&
+            copy "$NEW/tv/start.sh" "$DIR/start.sh" 755 && copy "$NEW/tv/91-stremux" "$BREW/91-stremux" 755 || {
+            rm -f "$DIR"/*.new "$BREW/91-stremux.new"
+            fail "The files cannot be written, the disk may be full: nothing has been changed."
+        }
+        sync
         stop
+        for f in server.js page.html start.sh; do mv -f "$DIR/$f.new" "$DIR/$f"; done
+        mv -f "$BREW/91-stremux.new" "$HOOK"
     fi
     rm -rf "$NEW"
     "$DIR/start.sh"
