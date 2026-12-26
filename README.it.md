@@ -11,12 +11,13 @@ NAS o altro dispositivo da lasciare acceso.
 
 **Cosa serve**
 
-- una TV LG con webOS e **root**, con [Homebrew Channel](https://www.webosbrew.org) e il suo server SSH acceso;
+- una TV LG con webOS e **root**, con [Homebrew Channel](https://www.webosbrew.org). Nelle sue impostazioni attivare
+  **SSH Server**, poi riavviare la TV;
 - Node 8 o successivo sulla TV (lo controlla l'installazione);
 - l'app ufficiale di Stremio e un add-on che fornisce link `https` diretti, per esempio tramite un servizio debrid. I torrent
   e le playlist `.m3u8` non passano da Stremux.
 
-> Provato finora su **una sola TV**: una LG OLED55BX con webOS 5.6. Sono utili i risultati su altri modelli.
+> Provato finora su **una sola TV**: vedere [TV provate](#tv-provate).
 
 ## Perché serve
 
@@ -31,9 +32,19 @@ film da circa 90 Mbps:
 Non rende più veloci la linea o il servizio debrid. Se la loro velocità totale resta sotto quella del film più a lungo di quanto
 dura la scorta, il film si ferma lo stesso.
 
+## TV provate
+
+| Modello | webOS | Node | Collegamento | Prova fatta | Stremux |
+|---|---|---|---|---|---|
+| OLED55BX | 5.6 | 8.12.0 | Cavo | Nessun blocco: 7 minuti a 90 Mbps, circa 50 minuti a 26 Mbps | 1.2.0 |
+
+Per aggiungere la propria TV, se funziona, usare il modulo
+[It works on my TV](https://github.com/wildheathen/stremux-lg/issues/new?template=works.yml) (in inglese).
+
 ## Installazione
 
-Si fa tutto dal PC, in una sola finestra del terminale. Servono circa cinque minuti.
+Si fa tutto da un PC collegato alla stessa rete di casa della TV, in una sola finestra del terminale (**Terminale** su macOS e
+Linux, **PowerShell** su Windows). Servono circa cinque minuti.
 
 1. Collegarsi alla TV. La parte `-L` rende raggiungibile dal PC la configurazione di Stremux, quindi la finestra va lasciata
    aperta fino all'ultimo passaggio:
@@ -41,6 +52,10 @@ Si fa tutto dal PC, in una sola finestra del terminale. Servono circa cinque min
    ```sh
    ssh -L 7010:127.0.0.1:7010 root@<indirizzo della TV>
    ```
+
+   Al posto di `<indirizzo della TV>` scrivere l'indirizzo IP mostrato nelle impostazioni di rete della TV. La prima volta,
+   rispondere `yes` alla domanda sull'autenticità. La password è `alpine`, se non è stata cambiata: mentre si scrive non compare
+   nulla.
 
 2. In quella finestra, installare Stremux:
 
@@ -67,9 +82,12 @@ sparisce anche dagli altri dispositivi.
 
 ### Aggiornamento
 
-Ripetere il comando del passaggio 2. La configurazione resta e, se c'è un film in corso, non cambia nulla.
+Collegarsi alla TV come nel passaggio 1 e ripetere il comando del passaggio 2. La configurazione resta e, se c'è un film in
+corso, non cambia nulla.
 
 ### Rimozione
+
+Collegarsi alla TV come nel passaggio 1 ed eseguire:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/wildheathen/stremux-lg/main/install.sh | sh -s remove

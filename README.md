@@ -10,12 +10,13 @@ If big files stutter on the TV while the same link is fine on a PC, this add-on 
 
 **You need**
 
-- an LG TV with webOS, **rooted**, with [Homebrew Channel](https://www.webosbrew.org) and its SSH server turned on;
+- an LG TV with webOS, **rooted**, with [Homebrew Channel](https://www.webosbrew.org). In its settings turn on **SSH Server**,
+  then restart the TV;
 - Node 8 or later on the TV (the installer checks it);
 - the official Stremio app and an add-on that gives direct `https` links, for example through a debrid service. Torrents and
   `.m3u8` playlists do not go through Stremux.
 
-> Tested so far on **one TV only**: an LG OLED55BX with webOS 5.6. Reports from other models are welcome.
+> Tested so far on **one TV only**: see [Tested TVs](#tested-tvs).
 
 ## Why it is needed
 
@@ -30,9 +31,19 @@ OLED55BX with a film of about 90 Mbps:
 It does not make your line or your debrid service faster. If their total speed stays below the bitrate of the film for
 longer than the buffer lasts, the film stops all the same.
 
+## Tested TVs
+
+| Model | webOS | Node | Connection | Test | Stremux |
+|---|---|---|---|---|---|
+| OLED55BX | 5.6 | 8.12.0 | Cable | No stops: 7 minutes at 90 Mbps, about 50 minutes at 26 Mbps | 1.2.0 |
+
+Does it work on your TV? Add it with the
+[It works on my TV](https://github.com/wildheathen/stremux-lg/issues/new?template=works.yml) form.
+
 ## Install
 
-Everything is done from a PC, in one terminal window. It takes about five minutes.
+Everything is done from a PC on the same home network as the TV, in one terminal window (**Terminal** on macOS and Linux,
+**PowerShell** on Windows). It takes about five minutes.
 
 1. Connect to the TV. The `-L` part makes the settings of Stremux reachable from your PC, so keep this window open until
    the last step:
@@ -40,6 +51,9 @@ Everything is done from a PC, in one terminal window. It takes about five minute
    ```sh
    ssh -L 7010:127.0.0.1:7010 root@<TV address>
    ```
+
+   Replace `<TV address>` with the IP address shown in the network settings of the TV. The first time, answer `yes` to the
+   question about authenticity. The password is `alpine`, unless you have changed it: nothing appears while you type it.
 
 2. In that window, install Stremux:
 
@@ -65,9 +79,12 @@ other devices lose it too.
 
 ### Update
 
-Run the command of step 2 again. The settings are kept, and it does nothing if a film is playing.
+Connect to the TV as in step 1 and run the command of step 2 again. The settings are kept, and nothing changes if a film is
+playing.
 
 ### Remove
+
+Connect to the TV as in step 1 and run:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/wildheathen/stremux-lg/main/install.sh | sh -s remove
