@@ -9,12 +9,12 @@ const http = require('http'), https = require('https'), url = require('url');
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const PassThrough = require('stream').PassThrough;
 
-const NAME = 'Proxy TV', VERSION = '1.3.0';
-const PORT = +process.env.TVFAST_PORT || 7010;
-const DATA = process.env.TVFAST_DATA || path.join(__dirname, 'data');
-const TEST = process.env.TVFAST_TEST === '1'; // allows http add-ons, for the tests only
+const NAME = 'Stremux', VERSION = '1.3.0';
+const PORT = +process.env.STREMUX_PORT || 7010;
+const DATA = process.env.STREMUX_DATA || path.join(__dirname, 'data');
+const TEST = process.env.STREMUX_TEST === '1'; // allows http add-ons, for the tests only
 const BUFFER = 12 * 1024 * 1024;  // per side: up to about 24 MB of read-ahead per connection
-const IDLE = +process.env.TVFAST_IDLE || 20000, MAX_RETRY = 6;
+const IDLE = +process.env.STREMUX_IDLE || 20000, MAX_RETRY = 6;
 const CONF = path.join(DATA, 'config.json');
 
 let conf = { addons: [], key: '', code: '' };
@@ -137,7 +137,7 @@ function manifest() {
   const uniq = k => Array.from(new Set([].concat.apply([], conf.addons.map(a => a[k] || []))));
   const types = uniq('types'), ids = uniq('idPrefixes');
   const m = {
-    id: 'local.tvfast', version: VERSION, name: NAME,
+    id: 'local.stremux', version: VERSION, name: NAME,
     description: 'The same sources as your add-ons, downloaded by a proxy running on the TV.',
     resources: ['stream'], types: types.length ? types : ['movie', 'series'], catalogs: []
   };
@@ -332,8 +332,8 @@ function proxy(req, res, item) {
 // ---- block proxy: several connections at once and a fixed buffer ----
 // A single connection to the debrid service sometimes collapses for a few seconds: here the film is downloaded in blocks
 // over several connections, and one that stalls is reopened. Blocks are reused, so memory use stays fixed.
-const SEG = 4 * 1024 * 1024, POOL = +process.env.TVFAST_POOL || 24, CONNS = 3, PIECE = 256 * 1024;
-const SLOW_MS = 2000, SLOW_BYTES = 512 * 1024, GIVE_UP_MS = +process.env.TVFAST_GIVEUP || 60000, RAISE = 8, START_MS = Math.min(IDLE, 10000);
+const SEG = 4 * 1024 * 1024, POOL = +process.env.STREMUX_POOL || 24, CONNS = 3, PIECE = 256 * 1024;
+const SLOW_MS = 2000, SLOW_BYTES = 512 * 1024, GIVE_UP_MS = +process.env.STREMUX_GIVEUP || 60000, RAISE = 8, START_MS = Math.min(IDLE, 10000);
 const pool = { free: [], used: 0 }, clients = new Set();
 function take(held) {
   if (held >= 4 && pool.used >= POOL) return null; // every request is guaranteed 4 blocks
@@ -499,9 +499,9 @@ function multi(req, res, item) {
 // ---- status and diagnosis ----
 // When the film slows down, check whether the router and the Internet answer, to tell where the problem is.
 let routerSeen = false, lastDiagnosis = 0;
-const NET = (process.env.TVFAST_NET || '1.1.1.1:443').split(':');
+const NET = (process.env.STREMUX_NET || '1.1.1.1:443').split(':');
 function router() { // router address from the routing table; with two networks, the preferred one
-  if (process.env.TVFAST_GW) return process.env.TVFAST_GW;
+  if (process.env.STREMUX_GW) return process.env.STREMUX_GW;
   try {
     const l = fs.readFileSync('/proc/net/route', 'utf8').split('\n').map(x => x.split('\t')).filter(x => x[1] === '00000000' && x[2] !== '00000000');
     l.sort((a, b) => a[6] - b[6]);

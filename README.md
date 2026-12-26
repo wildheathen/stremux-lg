@@ -1,7 +1,10 @@
-# Proxy TV
+# Stremux for LG
 
-Heavy 4K files stutter in Stremio on your LG TV, but the same link is fine on a PC? This add-on fixes that **on the TV
-itself**: no PC, NAS or box that has to stay on.
+**English** | [Italiano](README.it.md)
+
+A proxy that runs **on your LG TV** and plays heavy 4K remuxes in Stremio without buffering.
+
+If big files stutter on the TV while the same link is fine on a PC, this add-on is for you. No PC, NAS or box has to stay on.
 
 ![Status page with the film position, the buffer and the speed](docs/status.png)
 
@@ -10,7 +13,7 @@ itself**: no PC, NAS or box that has to stay on.
 - an LG TV with webOS, **rooted**, with [Homebrew Channel](https://www.webosbrew.org) and its SSH server turned on;
 - Node 8 or later on the TV (the installer checks it);
 - the official Stremio app and an add-on that gives direct `https` links, for example through a debrid service. Torrents and
-  `.m3u8` playlists do not go through Proxy TV.
+  `.m3u8` playlists do not go through Stremux.
 
 > Tested so far on **one TV only**: an LG OLED55BX with webOS 5.6. Reports from other models are welcome.
 
@@ -22,7 +25,7 @@ OLED55BX with a film of about 90 Mbps:
 | | Result |
 |---|---|
 | TV player, direct `https` | 52-60 Mbps while playing: it keeps stopping |
-| Proxy TV | 96 Mbps on average over 7 minutes: no stops |
+| Stremux | 96 Mbps on average over 7 minutes: no stops |
 
 It does not make your line or your debrid service faster. If their total speed stays below the bitrate of the film for
 longer than the buffer lasts, the film stops all the same.
@@ -31,17 +34,17 @@ longer than the buffer lasts, the film stops all the same.
 
 Everything is done from a PC, in one terminal window. It takes about five minutes.
 
-1. Connect to the TV. The `-L` part makes the settings of Proxy TV reachable from your PC, so keep this window open until
+1. Connect to the TV. The `-L` part makes the settings of Stremux reachable from your PC, so keep this window open until
    the last step:
 
    ```sh
    ssh -L 7010:127.0.0.1:7010 root@<TV address>
    ```
 
-2. In that window, install Proxy TV:
+2. In that window, install Stremux:
 
    ```sh
-   curl -fsSL https://raw.githubusercontent.com/wildheathen/proxy-tv/main/install.sh | sh
+   curl -fsSL https://raw.githubusercontent.com/wildheathen/stremux-lg/main/install.sh | sh
    ```
 
    At the end it shows the address of the status page and an **access code**, which you only need to change the settings
@@ -53,9 +56,9 @@ Everything is done from a PC, in one terminal window. It takes about five minute
 4. On the same page press **Add to Stremio**. Stremio Web opens: sign in with the account you use on the TV and confirm.
    If the browser asks to access devices on your local network, allow it.
 
-5. Close the terminal. On the TV open Stremio, go to the add-ons and synchronise them if Proxy TV is not there yet.
+5. Close the terminal. On the TV open Stremio, go to the add-ons and synchronise them if Stremux is not there yet.
 
-From now on choose the sources marked **Proxy TV**. They only work on the TV: on other devices keep using your normal ones.
+From now on choose the sources marked **Stremux**. They only work on the TV: on other devices keep using your normal ones.
 
 Your original add-on stays installed, so every source appears twice. You can remove the original from Stremio, but then your
 other devices lose it too.
@@ -67,7 +70,7 @@ Run the command of step 2 again. The settings are kept, and it does nothing if a
 ### Remove
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/wildheathen/proxy-tv/main/install.sh | sh -s remove
+curl -fsSL https://raw.githubusercontent.com/wildheathen/stremux-lg/main/install.sh | sh -s remove
 ```
 
 Then uninstall the add-on from Stremio.
@@ -80,7 +83,7 @@ to blame. It is in English, or in Italian if your browser is.
 
 ## How it works
 
-1. Proxy TV asks your add-ons for their sources and offers them again, with links that point to the TV itself
+1. Stremux asks your add-ons for their sources and offers them again, with links that point to the TV itself
    (`http://127.0.0.1:7010`).
 2. When a film starts it downloads it in 4 MB blocks over 3 connections, decrypts it with OpenSSL and hands it to the player
    in the right order.
@@ -95,7 +98,7 @@ If a source breaks:
 
 ## Security
 
-- The address of your add-on can contain the key of your debrid service. It stays on the TV, readable only by Proxy TV, and it
+- The address of your add-on can contain the key of your debrid service. It stays on the TV, readable only by Stremux, and it
   never appears on the page or in the log.
 - The add-on and the films only answer the TV itself. From the home network you can open the status page, without a password:
   it shows whether a film is playing and how big the file is, never its title. Changing the settings needs the access code.
@@ -109,7 +112,7 @@ If a source breaks:
 - **Stremio Web cannot add it**: the terminal window of step 1 must be open. Use Chrome, Edge or Firefox.
 - **The sources do not appear on the TV**: check that `http://<TV address>:7010` opens. If it does not, install again.
 - **The film still stops**: look at the latest events on the status page while it happens.
-- The log is `/tmp/tvfast.log` on the TV. It contains no titles or addresses, so you can attach it to an issue.
+- The log is `/tmp/stremux.log` on the TV. It contains no titles or addresses, so you can attach it to an issue.
 
 ## Development
 
@@ -126,7 +129,7 @@ To try your changes on the TV: `./install.sh root@<TV address>` copies the files
 
 ## Notes
 
-Proxy TV provides no content, sources or accounts: it only downloads the links your own add-ons already give you. It is not
+Stremux provides no content, sources or accounts: it only downloads the links your own add-ons already give you. It is not
 affiliated with Stremio or LG. Rooting and changing your TV is at your own risk.
 
 [MIT licence](LICENSE)

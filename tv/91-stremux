@@ -1,0 +1,3 @@
+#!/bin/sh
+# Homebrew Channel start-up hook: starts the "Stremux" add-on for Stremio (port 7010). To remove it: install.sh remove
+/home/root/stremux/start.sh

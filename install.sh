@@ -1,17 +1,17 @@
 #!/bin/sh
-# Installs, updates or removes Proxy TV on a rooted LG TV with Homebrew Channel.
-#   On the TV:   curl -fsSL https://raw.githubusercontent.com/wildheathen/proxy-tv/main/install.sh | sh
-#   Remove it:   curl -fsSL https://raw.githubusercontent.com/wildheathen/proxy-tv/main/install.sh | sh -s remove
+# Installs, updates or removes Stremux on a rooted LG TV with Homebrew Channel.
+#   On the TV:   curl -fsSL https://raw.githubusercontent.com/wildheathen/stremux-lg/main/install.sh | sh
+#   Remove it:   curl -fsSL https://raw.githubusercontent.com/wildheathen/stremux-lg/main/install.sh | sh -s remove
 #   From a PC, with the files of this folder:   ./install.sh root@<TV address>   (more ssh options in SSH_OPTS)
 # The settings (data/) are kept when updating. If nothing has changed nothing is restarted. If a film is playing it
 # stops without installing; FORCE=1 installs anyway and interrupts the film.
 set -e
-SOURCE=${SOURCE:-https://codeload.github.com/wildheathen/proxy-tv/tar.gz/main}
-DIR=${TVFAST_DIR:-/home/root/tvfast}
-BREW=${TVFAST_BREW:-/var/lib/webosbrew}
-NODE=${TVFAST_NODE:-/usr/bin/node}
-RUN=${TVFAST_RUN:-/tmp/tvfast}
-HOOK=$BREW/init.d/91-tvfast
+SOURCE=${SOURCE:-https://codeload.github.com/wildheathen/stremux-lg/tar.gz/main}
+DIR=${STREMUX_DIR:-/home/root/stremux}
+BREW=${STREMUX_BREW:-/var/lib/webosbrew}
+NODE=${STREMUX_NODE:-/usr/bin/node}
+RUN=${STREMUX_RUN:-/tmp/stremux}
+HOOK=$BREW/init.d/91-stremux
 NEW=$RUN-new
 LOCAL=http://127.0.0.1:7010
 
@@ -25,7 +25,7 @@ stop() {
 }
 same() {
     for f in server.js page.html start.sh; do cmp -s "$NEW/tv/$f" "$DIR/$f" || return 1; done
-    cmp -s "$NEW/tv/91-tvfast" "$HOOK"
+    cmp -s "$NEW/tv/91-stremux" "$HOOK"
 }
 
 main() { # all in functions: if the download of this script is cut off, nothing runs
@@ -43,7 +43,7 @@ main() { # all in functions: if the download of this script is cut off, nothing 
     if [ "$1" = remove ]; then
         idle; stop
         rm -f "$HOOK" "$RUN.log"; rm -rf "$DIR"
-        echo "Proxy TV removed. Uninstall its add-on from Stremio too."
+        echo "Stremux removed. Uninstall its add-on from Stremio too."
         exit
     fi
 
@@ -54,7 +54,7 @@ main() { # all in functions: if the download of this script is cut off, nothing 
         curl -fsSL "$SOURCE" -o "$NEW/all.tgz" && tar xzf "$NEW/all.tgz" -C "$NEW" 2>/dev/null || true
         mv "$NEW"/*/tv "$NEW/tv" 2>/dev/null || true
     fi
-    [ -s "$NEW/tv/server.js" ] && [ -s "$NEW/tv/page.html" ] && [ -s "$NEW/tv/start.sh" ] && [ -s "$NEW/tv/91-tvfast" ] ||
+    [ -s "$NEW/tv/server.js" ] && [ -s "$NEW/tv/page.html" ] && [ -s "$NEW/tv/start.sh" ] && [ -s "$NEW/tv/91-stremux" ] ||
         fail "Download failed: check the Internet connection of the TV and try again."
 
     if same; then
@@ -63,7 +63,7 @@ main() { # all in functions: if the download of this script is cut off, nothing 
         idle
         mkdir -p "$DIR" "$BREW/init.d"
         for f in server.js page.html start.sh; do cp "$NEW/tv/$f" "$DIR/$f"; chmod 644 "$DIR/$f"; chown 0:0 "$DIR/$f"; done
-        cp "$NEW/tv/91-tvfast" "$HOOK"; chown 0:0 "$HOOK"; chmod 755 "$HOOK" "$DIR/start.sh"
+        cp "$NEW/tv/91-stremux" "$HOOK"; chown 0:0 "$HOOK"; chmod 755 "$HOOK" "$DIR/start.sh"
         stop
     fi
     rm -rf "$NEW"
@@ -75,7 +75,7 @@ main() { # all in functions: if the download of this script is cut off, nothing 
     done
     IP=$(ip route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')
     echo
-    echo "Proxy TV $(echo "$S" | sed 's/.*"version":"\([^"]*\)".*/\1/') is running."
+    echo "Stremux $(echo "$S" | sed 's/.*"version":"\([^"]*\)".*/\1/') is running."
     echo "  Status and settings:  http://${IP:-<TV address>}:7010"
     echo "  Access code:          $(sed 's/.*"code":"\([0-9]*\)".*/\1/' "$DIR/data/config.json")"
 }

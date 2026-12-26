@@ -31,7 +31,7 @@ const wait = t => new Promise(ok => setTimeout(ok, t));
 let out = ''; const errors = [];
 const get = (p, o, body) => new Promise(ok => { const q = http.request(Object.assign({ host: '127.0.0.1', port: 7130, path: p, agent: false }, o), r => { const c = []; r.on('data', d => c.push(d)); const e = () => ok({ s: r.statusCode, h: r.headers, b: Buffer.concat(c) }); r.on('end', e); r.on('aborted', e); r.on('error', e); }); q.setTimeout(20000, () => q.destroy()); q.on('error', () => ok({ s: 0, h: {}, b: Buffer.alloc(0) })); q.end(body); });
 const start = async env => {
-  const s = cp.spawn(process.execPath, [target], { env: Object.assign({}, process.env, { TVFAST_PORT: 7130, TVFAST_DATA: dir, TVFAST_TEST: '1', TVFAST_GIVEUP: 4000, TVFAST_GW: '127.0.0.1', TVFAST_NET: '127.0.0.1:7131' }, env) });
+  const s = cp.spawn(process.execPath, [target], { env: Object.assign({}, process.env, { STREMUX_PORT: 7130, STREMUX_DATA: dir, STREMUX_TEST: '1', STREMUX_GIVEUP: 4000, STREMUX_GW: '127.0.0.1', STREMUX_NET: '127.0.0.1:7131' }, env) });
   s.stdout.on('data', d => out += d); s.stderr.on('data', d => out += d);
   for (let i = 0; i < 60; i++) { await wait(150); if ((await get('/')).s) break; }
   return s;
@@ -94,7 +94,7 @@ const count = (re, from) => (out.slice(from).match(re) || []).length;
     for (let i = 0; i < 5; i++) await change(wrongCode);
     check('access code: locked after 5 wrong ones, not on the TV itself', /Too many wrong codes/.test(await change(code)) && /Settings saved/.test((await get('/config', { method: 'POST' }, 'u=' + encodeURIComponent(A + '/a/manifest.json'))).b));
   }
-  srv.kill(); await wait(200); srv = await start({ TVFAST_NET: '10.255.255.1:443' });
+  srv.kill(); await wait(200); srv = await start({ STREMUX_NET: '10.255.255.1:443' });
   slowUntil = 0; const from2 = out.length; await film((await streams())[0].url); await wait(4500);
   check('diagnosis, the line is to blame', /the Internet does not answer, problem on the line/.test(out.slice(from2)));
   check('no titles or addresses in the log', !/7131|\.mkv|tt1/.test(out));

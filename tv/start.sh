@@ -1,9 +1,9 @@
 #!/bin/sh
-# Starts Proxy TV (see server.js) and restarts it if it closes. One instance only.
-# To stop it: kill $(cat /tmp/tvfast.pid)
-DIR=${TVFAST_DIR:-/home/root/tvfast}
-NODE=${TVFAST_NODE:-/usr/bin/node}
-RUN=${TVFAST_RUN:-/tmp/tvfast}
+# Starts Stremux (see server.js) and restarts it if it closes. One instance only.
+# To stop it: kill $(cat /tmp/stremux.pid)
+DIR=${STREMUX_DIR:-/home/root/stremux}
+NODE=${STREMUX_NODE:-/usr/bin/node}
+RUN=${STREMUX_RUN:-/tmp/stremux}
 
 if [ "$1" = loop ]; then
     trap 'kill "$N" 2>/dev/null; exit 0' TERM INT

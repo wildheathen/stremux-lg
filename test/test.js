@@ -27,7 +27,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tvf'));
 if (process.getuid && process.getuid() === 0) fs.chownSync(dir, 99, 99);
 const get = (p, o, body) => new Promise((ok, ko) => { const q = http.request(Object.assign({ host: '127.0.0.1', port: 7110, path: p, agent: false }, o), r => { const c = []; r.on('data', d => c.push(d)); r.on('end', () => ok({ s: r.statusCode, h: r.headers, b: Buffer.concat(c) })); r.on('aborted', () => ko(new Error('aborted'))); }); q.on('error', ko); q.end(body); });
 const wait = t => new Promise(r => setTimeout(r, t));
-const srv = cp.spawn(process.execPath, [path.join(__dirname, '..', 'tv', 'server.js')], { env: Object.assign({}, process.env, { TVFAST_PORT: 7110, TVFAST_DATA: dir, TVFAST_TEST: '1', TVFAST_IDLE: '5000' }) });
+const srv = cp.spawn(process.execPath, [path.join(__dirname, '..', 'tv', 'server.js')], { env: Object.assign({}, process.env, { STREMUX_PORT: 7110, STREMUX_DATA: dir, STREMUX_TEST: '1', STREMUX_IDLE: '5000' }) });
 let out = ''; srv.stdout.on('data', d => out += d); srv.stderr.on('data', d => out += d);
 (async () => {
   for (let i = 0; i < 40; i++) { await wait(500); if (await get('/').then(() => true, () => false)) break; }

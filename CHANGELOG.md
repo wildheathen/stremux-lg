@@ -13,15 +13,17 @@
 
 ### Changed
 
-- The page, the log and the guide are in English. The page is in Italian if the browser is.
-- Before reporting a problem in the home network or on the line, Proxy TV tries again: when the TV is very busy an answer can
+- New name: Stremux. It was called Proxy TV.
+- The page, the log and the guide are in English. The page is in Italian if the browser is, and the guide has an Italian
+  version too.
+- Before reporting a problem in the home network or on the line, Stremux tries again: when the TV is very busy an answer can
   get lost.
 
 ## [1.2.0] - 2026-12-26
 
 ### Added
 
-- If the link of a film expires completely, Proxy TV looks for the same file (same name and size) among the other sources and
+- If the link of a film expires completely, Stremux looks for the same file (same name and size) among the other sources and
   goes on from where it was.
 - Sources on servers that failed in the last 15 minutes go last, marked as unstable.
 - Status page, from a phone or a PC: speed, buffer and latest problems. If the film slows down it says whether the home
@@ -29,15 +31,15 @@
 
 ### Changed
 
-- When all connections slow down together, Proxy TV waits instead of reopening them over and over.
+- When all connections slow down together, Stremux waits instead of reopening them over and over.
 
 ### Fixed
 
-- The film no longer stops when the add-on link stops answering halfway: Proxy TV goes on with the address that works and
+- The film no longer stops when the add-on link stops answering halfway: Stremux goes on with the address that works and
   asks for a new one only if needed.
-- If the source fails, Proxy TV keeps trying for a minute before giving up. It used to stop after a few seconds.
+- If the source fails, Stremux keeps trying for a minute before giving up. It used to stop after a few seconds.
 - The end of a file can no longer contain data from another request, and a slow block is replaced earlier.
-- A malformed request no longer closes Proxy TV, which in any case restarts by itself after an error.
+- A malformed request no longer closes Stremux, which in any case restarts by itself after an error.
 - The log reports when the buffer runs out and when the film falls back to a single connection.
 - With a link that is slow to answer the film still uses 3 connections, and a stalled connection is always reopened.
 

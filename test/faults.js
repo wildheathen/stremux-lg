@@ -24,7 +24,7 @@ P.end=function(){const r=end.apply(this,arguments);process.nextTick(()=>(this.ea
 fs.chmodSync(early, 0o644);
 let alive, out = ''; const errors = [];
 const start = async pre => {
-  const s = cp.spawn(process.execPath, (pre ? ['-r', early] : []).concat(target), { env: Object.assign({}, process.env, { TVFAST_PORT: 7120, TVFAST_DATA: dir, TVFAST_TEST: '1' }) });
+  const s = cp.spawn(process.execPath, (pre ? ['-r', early] : []).concat(target), { env: Object.assign({}, process.env, { STREMUX_PORT: 7120, STREMUX_DATA: dir, STREMUX_TEST: '1' }) });
   alive = true; s.on('exit', () => { alive = false; }); s.stdout.on('data', d => out += d); s.stderr.on('data', d => out += d);
   for (let i = 0; i < 60; i++) { await wait(250); if ((await get('/')).s) break; }
   return s;
