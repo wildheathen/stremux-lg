@@ -79,7 +79,7 @@ button:hover,.a:hover{background:#dbd2ff}
 </main>
 <script>
 var $ = function (i) { return document.getElementById(i); }, NS = 'http://www.w3.org/2000/svg';
-var samples = [], now = 0, picked = null, WINDOW = 6e5, ITALIAN = /^it\b/i.test(navigator.language), LANG = ITALIAN ? 'it' : navigator.language;
+var samples = [], capacity = 100, now = 0, picked = null, WINDOW = 6e5, ITALIAN = /^it\b/i.test(navigator.language), LANG = ITALIAN ? 'it' : navigator.language;
 // ---- translation: whole texts, then pieces of the events written by server.js ----
 var IT = {
   'Reading the status...': 'Lettura dello stato in corso...', 'Now playing': 'Film', 'Last film': 'Ultimo film', 'Buffer': 'Scorta', 'Speed': 'Velocità',
@@ -201,7 +201,7 @@ function Chart(box, lines, unit, top, name) {
   };
 }
 var charts = [
-  Chart($('gs'), [{ i: 1, color: '#9887ef', name: 'Buffer', area: true }], 'MB', function () { return 100; }, 'Buffer over time'),
+  Chart($('gs'), [{ i: 1, color: '#9887ef', name: 'Buffer', area: true }], 'MB', function () { return capacity; }, 'Buffer over time'),
   Chart($('gv'), [{ i: 2, color: '#00a888', name: 'Download' }, { i: 3, color: '#e76624', name: 'Film' }], 'Mbps', function () {
     var m = Math.max.apply(0, samples.map(function (s) { return Math.max(s[2], s[3]); }));
     return [20, 50, 100, 200, 300, 400, 600, 1000].filter(function (x) { return x >= m; })[0] || 2000;
@@ -221,6 +221,7 @@ function show(x) {
   var f = x.film, paused = x.playing && x.film_mbps < 2;
   now = x.playing ? x.now : (x.samples.length ? x.samples[x.samples.length - 1][0] : now || x.now);
   if (x.fresh) samples = [];
+  capacity = x.buffer_max_mb;
   var upTo = samples.length ? samples[samples.length - 1][0] : 0;
   samples = samples.concat(x.samples.filter(function (s) { return s[0] > upTo; })).filter(function (s) { return now - s[0] <= WINDOW; });
   if (!x.playing) state('idle', 'No film playing.');

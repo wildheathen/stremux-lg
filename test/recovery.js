@@ -22,6 +22,9 @@ const answer = (q, r) => {
   if (q.url === '/dead') return no(404);
   if (q.url === '/faulty') return no(503);
   if (q.url === '/temporary' && !first503++) return no(503);
+  if (q.url === '/big') { // 400 MB of zeros
+    r.writeHead(206, { 'content-length': m[2] - a + 1, 'content-range': `bytes ${a}-${m[2]}/${400 * MB}` }); return r.end(Buffer.alloc(m[2] - a + 1));
+  }
   const body = q.url === '/other' ? wrong : data, b = m[2] ? Math.min(+m[2], body.length - 1) : body.length - 1;
   r.writeHead(206, { 'content-length': b - a + 1, 'content-range': `bytes ${a}-${b}/${body.length}` });
   if (q.url !== '/slow') return r.end(body.slice(a, b + 1));
@@ -107,6 +110,21 @@ const count = (re, from) => (out.slice(from).match(re) || []).length;
     for (let i = 0; i < 5; i++) await change(wrongCode);
     check('access code: locked after 5 wrong ones, not on the TV itself', /Too many wrong codes/.test(await change(code)) && /Settings saved/.test((await get('/config', { method: 'POST' }, 'u=' + encodeURIComponent(A + '/a/manifest.json'))).b));
   }
+  // buffer size from a fake /proc/meminfo: [memory in kB or whole text, blocks expected, STREMUX_POOL]
+  const mem = path.join(dir, 'meminfo'), sizes = [[1600000, 24], [1677721, 24], [1258292, 24], [1258000, 23], [944000, 18], [400000, 12], [2097152, 24], [3145728, 36], [16000000, 48],
+    ['', 24], ['MemTotal: none', 24], [null, 24], [400000, 30, 30], [1600000, 6, 6]];
+  for (const x of sizes) {
+    srv.kill(); await wait(100); if (fs.existsSync(mem)) fs.unlinkSync(mem);
+    if (x[0] !== null) fs.writeFileSync(mem, typeof x[0] === 'string' ? x[0] : 'MemFree:          300000 kB\nMemTotal:       ' + x[0] + ' kB\nSwapTotal: 9 kB\n');
+    srv = await start(Object.assign({ STREMUX_MEMINFO: mem }, x[2] ? { STREMUX_POOL: x[2] } : {}));
+    const got = JSON.parse((await get('/status')).b).buffer_max_mb;
+    check('buffer with memory ' + JSON.stringify(x[0]) + (x[2] ? ' and STREMUX_POOL=' + x[2] : '') + ': ' + got + ' MB', got === Math.round(x[1] * 4 * MB / 1e6));
+  }
+  srv.kill(); await wait(100); fs.writeFileSync(mem, 'MemTotal: 400000 kB\n'); srv = await start({ STREMUX_MEMINFO: mem });
+  const before = list; list = [st('one', B + '/big', 'M.mkv', 400 * MB)]; l = await streams(); list = before;
+  const paused = http.get(l[0].url, x => x.pause()); paused.on('error', () => {});
+  await wait(1500); const held = JSON.parse((await get('/stats')).b).buffer_mb; paused.abort();
+  check('buffer: the limit is respected (' + held + ' MB)', held === 48);
   srv.kill(); await wait(200); srv = await start({ STREMUX_NET: '10.255.255.1:443' });
   slowUntil = 0; const from2 = out.length; await film((await streams())[0].url); await wait(4500);
   check('diagnosis, the line is to blame', /the Internet does not answer, problem on the line/.test(out.slice(from2)));

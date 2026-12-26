@@ -89,7 +89,8 @@ sorgente. È in italiano se il browser è in italiano, altrimenti in inglese.
    (`http://127.0.0.1:7010`).
 2. Quando parte un film lo scarica a blocchi da 4 MB su 3 connessioni, lo decifra con OpenSSL e lo passa al lettore nell'ordine
    giusto.
-3. Tiene pronti fino a 100 MB, circa 8 secondi a 90 Mbps, e riapre le connessioni che si fermano.
+3. Tiene pronta una scorta, in base alla memoria della TV: circa 100 MB con 1,6 GB di RAM, cioè 8 secondi a 90 Mbps, e
+   tra 50 e 200 MB sulle altre TV. Inoltre riapre le connessioni che si fermano.
 
 Se una sorgente si guasta:
 
