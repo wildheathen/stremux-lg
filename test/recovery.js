@@ -62,6 +62,7 @@ const start = async env => {
 };
 const check = (name, good) => { console.log((good ? 'ok      ' : 'ERROR   ') + name); if (!good) errors.push(name); };
 const streams = async () => JSON.parse((await get('/stream/movie/tt1.json')).b).streams;
+const shown = x => (/role="status">([^<]*)/.exec(x.b.toString()) || [])[1]; // the message only: the page always contains every text, for the translations
 const film = u => get(u.replace(/^http:\/\/[^/]+/, ''));
 const timed = u => new Promise(ok => { // as film(), with the longest wait for data
   http.get(u, r => { let last = Date.now(), gap = 0; const c = [], end = () => ok({ b: Buffer.concat(c), gap });
@@ -150,12 +151,12 @@ const count = (re, from) => (out.slice(from).match(re) || []).length;
     check('status not readable by other sites', !s.h['access-control-allow-origin']);
     check('add-on closed to the home network', (await get('/manifest.json', o)).s === 403 && (await get('/stream/movie/tt1.json', o)).s === 403);
     const code = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'))).code, wrongCode = code === '00000000' ? '11111111' : '00000000';
-    const change = k => get('/config', Object.assign({ method: 'POST' }, o), 'k=' + k + '&u=' + encodeURIComponent(A + '/a/manifest.json')).then(x => x.b.toString());
+    const change = k => get('/config', Object.assign({ method: 'POST' }, o), 'k=' + k + '&u=' + encodeURIComponent(A + '/a/manifest.json')).then(shown);
     check('access code: shown on the TV only', (await get('/')).b.includes(code) && !pg.b.includes(code) && /name="k"/.test(pg.b));
     check('access code: wrong or missing is refused', /Wrong access code/.test(await change(wrongCode)) && /Wrong access code/.test(await change('')));
     check('access code: the right one saves', /Settings saved/.test(await change(code)));
     for (let i = 0; i < 5; i++) await change(wrongCode);
-    check('access code: locked after 5 wrong ones, not on the TV itself', /Too many wrong codes/.test(await change(code)) && /Settings saved/.test((await get('/config', { method: 'POST' }, 'u=' + encodeURIComponent(A + '/a/manifest.json'))).b));
+    check('access code: locked after 5 wrong ones, not on the TV itself', /Too many wrong codes/.test(await change(code)) && /Settings saved/.test(shown(await get('/config', { method: 'POST' }, 'u=' + encodeURIComponent(A + '/a/manifest.json')))));
   }
   // buffer size from a fake /proc/meminfo: [memory in kB or whole text, blocks expected, STREMUX_POOL]
   const mem = path.join(dir, 'meminfo'), sizes = [[1600000, 24], [1677721, 24], [1258292, 24], [1258000, 23], [944000, 18], [400000, 12], [2097152, 24], [3145728, 36], [16000000, 48],

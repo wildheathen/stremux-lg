@@ -692,11 +692,15 @@ function refuse(code) { // the reason for refusing a change from the home networ
   return 'Wrong access code: nothing has changed.';
 }
 
+function addonAddress(u) { // also from the page Stremio opens to install an add-on (...?addon=<address>)
+  const m = /[?&]addon=([^&]+)/.exec(u);
+  if (m) try { u = decodeURIComponent(m[1]); } catch (e) {}
+  return u.replace(/^stremio:\/\//i, 'https://');
+}
 function configure(body, local) {
   const form = require('querystring').parse(body), no = local ? null : refuse(form.k);
   if (no) return Promise.resolve(no);
-  const list = [].concat(form.u || '').join('\n').split(/\s+/).filter(Boolean).slice(0, 5)
-    .map(u => u.replace(/^stremio:\/\//i, 'https://'));
+  const list = [].concat(form.u || '').join('\n').split(/\s+/).filter(Boolean).slice(0, 5).map(addonAddress);
   if (!list.length) return Promise.resolve('No address entered: nothing has changed.');
   if (list.some(u => !(TEST ? /^https?:\/\/\S+\/manifest\.json$/i : /^https:\/\/\S+\/manifest\.json$/i).test(u)))
     return Promise.resolve('Invalid address: it must start with https:// and end with manifest.json.');

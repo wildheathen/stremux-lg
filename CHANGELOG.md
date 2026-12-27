@@ -28,6 +28,7 @@
   can get right away, and the log says when one block made the film wait.
 - The log says much more: which server refused a link and with what message, what every resumed block was doing, the start and
   end of each request and a line every 10 seconds while a film plays. It names servers, never links, keys or titles.
+- The settings also accept the link of the Stremio page that installs an add-on, not only the address of the add-on itself.
 
 ## [1.2.0] - 2026-12-26
 
