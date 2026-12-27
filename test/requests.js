@@ -6,9 +6,10 @@ const target = process.argv[2] || path.join(__dirname, '..', 'tv', 'server.js');
 const MB = 1024 * 1024, SIZE = 400 * MB + 4321, LOOP = 1048583; // the film repeats a block whose length is a prime number: no two 4 MB blocks are alike
 const loop = crypto.randomBytes(LOOP), twice = Buffer.concat([loop, loop]);
 const bytes = (a, n) => { const p = a % LOOP; return twice.slice(p, p + Math.min(n, LOOP)); }; // at most LOOP bytes from position a
-const seen = {}; let stuck = 0, closed = 0;
+const seen = {}; let stuck = 0, parked = 0;
 const answer = (q, r) => {
-  const m = /bytes=(\d+)-(\d*)/.exec(q.headers.range || 'bytes=0-'), a = +m[1], b = m[2] ? Math.min(+m[2], SIZE - 1) : SIZE - 1;
+  const m = /bytes=(\d+)-(\d*)/.exec(q.headers.range || 'bytes=0-'), a = +m[1]; let b = m[2] ? Math.min(+m[2], SIZE - 1) : SIZE - 1;
+  if (q.url === '/narrow') b = Math.min(b, a + 10 * MB - 1); // this source never gives more than 10 MB at a time
   const me = seen[q.url] = seen[q.url] || { asked: 0, sent: 0 };
   me.asked++;
   r.writeHead(206, { 'content-length': b - a + 1, 'content-range': `bytes ${a}-${b}/${SIZE}` });
@@ -22,7 +23,7 @@ const answer = (q, r) => {
     if (early > 5) return setTimeout(go, early);
     const d = bytes(p, Math.min(b - p + 1, 65536)); p += d.length; me.sent += d.length;
     if (r.write(d)) return setImmediate(go);
-    const idle = q.url === '/pause' && setTimeout(() => { closed++; r.destroy(); }, 2500); // this source does not keep a connection that takes no data
+    const idle = q.url === '/pause' && setTimeout(() => { parked++; }, 1500); // data nobody reads fills the network memory of the TV, and its network card starts losing packets
     r.once('drain', () => { clearTimeout(idle); go(); });
   };
   go();
@@ -40,7 +41,7 @@ const start = async (port, env) => { // every case has its own Stremux: they run
   me.stop = async () => { s.kill(); await wait(300); fs.readdirSync(dir).forEach(x => fs.unlinkSync(path.join(dir, x))); fs.rmdirSync(dir); };
   return me;
 };
-// Watches the film at 'speed' bytes per second from 'from', checking every byte; 'pause' stops it for that long every 45 MB: in some of the stops a request is still open
+// Watches the film at 'speed' bytes per second from 'from', checking every byte; 'pause' stops it for that long every 45 MB
 const watch = (srv, name, speed, from, pause) => new Promise(ok => {
   const key = JSON.parse(fs.readFileSync(path.join(srv.dir, 'config.json'))).key;
   const t = Buffer.from(JSON.stringify({ u: 'http://127.0.0.1:7141/' + name, h: {} })).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -69,7 +70,7 @@ const cases = [
   },
   async () => {
     const srv = await start(7143), r = await watch(srv, 'narrow', 2e7, 100 * MB);
-    check('film faster than one connection: longest wait ' + r.gap + ' ms', r.right && r.gap < 1000);
+    check('film faster than one connection, short answers: longest wait ' + r.gap + ' ms', r.right && r.gap < 1000 && !/block resumed/.test(srv.out));
     return srv;
   },
   async () => {
@@ -79,7 +80,7 @@ const cases = [
   },
   async () => {
     const srv = await start(7145), r = await watch(srv, 'pause', 1e8, 0, 3500), n = (srv.out.match(/block resumed/g) || []).length;
-    check('paused with the buffer full, the source closes ' + closed + ' connections: ' + n + ' reported as faults', r.right && closed > 0 && !n);
+    check('paused with the buffer full: ' + parked + ' connections left waiting with data to read, ' + n + ' blocks resumed', r.right && !parked && !n);
     return srv;
   },
   async () => {

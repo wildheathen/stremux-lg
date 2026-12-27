@@ -174,7 +174,7 @@ const count = (re, from) => (out.slice(from).match(re) || []).length;
   const before = list; list = [st('one', B + '/big', 'M.mkv', 400 * MB)]; l = await streams(); list = before;
   const paused = http.get(l[0].url, x => x.pause()); paused.on('error', () => {});
   await wait(1500); const held = JSON.parse((await get('/stats')).b).buffer_mb; paused.abort();
-  check('buffer: the limit is respected (' + held + ' MB)', held === 48);
+  check('buffer: the limit is respected (' + held + ' MB)', held <= 48 && held >= 32); // new blocks are asked for a few at a time
   await stop(srv); srv = await start({ STREMUX_NET: '10.255.255.1:443' });
   slowUntil = 0; const from2 = out.length; await film((await streams())[0].url); await wait(4500);
   check('diagnosis, the line is to blame', /the Internet does not answer, problem on the line/.test(out.slice(from2)));

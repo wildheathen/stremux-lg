@@ -14,7 +14,8 @@
 ### Changed
 
 - About five times fewer requests to the source: with the buffer full, one request covers up to 32 MB instead of 4. Some links
-  stopped working after about 5000 requests, half way through a very large film.
+  stopped working after about 5000 requests, half way through a very large film. The buffer is topped up 32 MB at a time, so
+  during a film it moves between about 65 and 100 MB.
 - The buffer depends on the memory of the TV: still about 100 MB with 1.6 GB of RAM, from 50 to 200 MB on the others.
 - New name: Stremux. It was called Proxy TV.
 - The page, the log and the guide are in English. The page is in Italian if the browser is, and the guide has an Italian
