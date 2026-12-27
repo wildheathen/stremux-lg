@@ -36,6 +36,9 @@ jobs:
       - name: Broken sources, status page and access code
         if: ${{ !cancelled() }}
         run: node test/recovery.js
+      - name: Number and length of the requests
+        if: ${{ !cancelled() }}
+        run: node test/requests.js
       - name: Installer on a fake TV
         if: ${{ !cancelled() }}
         run: sudo env "PATH=$PATH" sh test/install.sh

@@ -60,8 +60,11 @@ const start = async env => {
   for (let i = 0; i < 60; i++) { await wait(150); if ((await get('/')).s) break; }
   return s;
 };
+const stop = s => new Promise(ok => { s.on('exit', ok); s.kill(); }); // on a slow TV closing takes longer than a fixed wait
+process.on('unhandledRejection', e => { console.log('FAILED: ' + e.stack); process.exit(1); });
 const check = (name, good) => { console.log((good ? 'ok      ' : 'ERROR   ') + name); if (!good) errors.push(name); };
 const streams = async () => JSON.parse((await get('/stream/movie/tt1.json')).b).streams;
+const shown = x => (/role="status">([^<]*)/.exec(x.b.toString()) || [])[1]; // the message only: the page always contains every text, for the translations
 const film = u => get(u.replace(/^http:\/\/[^/]+/, ''));
 const timed = u => new Promise(ok => { // as film(), with the longest wait for data
   http.get(u, r => { let last = Date.now(), gap = 0; const c = [], end = () => ok({ b: Buffer.concat(c), gap });
@@ -87,18 +90,18 @@ const count = (re, from) => (out.slice(from).match(re) || []).length;
   asked = 0; list = [st('one', A + '/temporary', 'P.mkv', data.length)];
   l = await streams(); t = Date.now(); r = await film(l[0].url);
   check('a single 503 at the start: plays without asking for the list again (' + (Date.now() - t) + ' ms)', r.b.equals(data) && asked === 1 && Date.now() - t < 2500);
-  srv.kill(); await wait(200); srv = await start(); // server memory cleared
+  await stop(srv); srv = await start(); // server memory cleared
 
-  srv.kill(); await wait(200); srv = await start({ STREMUX_IDLE: 3000, STREMUX_GIVEUP: 30000 });
+  await stop(srv); srv = await start({ STREMUX_IDLE: 3000, STREMUX_GIVEUP: 30000 });
   for (const u of ['/hangs', '/page']) {
     silent = false; list = [st('one', A + u, 'H.mkv', data.length), st('two', B + '/good', 'H.mkv', data.length)];
     l = await streams(); t = Date.now(); r = await film(l[0].url);
     check('source that ' + (u === '/page' ? 'turns into an error page' : 'stops answering') + ': goes on with the same file (' + (Date.now() - t) + ' ms)', silent && r.b.equals(data));
   }
-  srv.kill(); await wait(200); srv = await start();
+  await stop(srv); srv = await start();
 
   // the block the player is waiting for stalls, with the following ones already downloaded
-  srv.kill(); await wait(200); srv = await start({ STREMUX_GIVEUP: 30000 });
+  await stop(srv); srv = await start({ STREMUX_GIVEUP: 30000 });
   const stuck = out.length; list = [st('one', B + '/cuts', 'C.mkv', data.length)];
   l = await streams(); r = await timed(l[0].url);
   check('block stalled after many retries: reopened soon (longest wait ' + r.gap + ' ms)', r.b.equals(data) && cuts > 5 && r.gap < 4000);
@@ -122,7 +125,7 @@ const count = (re, from) => (out.slice(from).match(re) || []).length;
   list = [st('one', B + '/late', 'E.mkv', data.length)];
   l = await streams(); t = Date.now(); r = await film(l[0].url);
   check('block that is slow to answer: still arrives (' + (Date.now() - t) + ' ms)', r.b.equals(data));
-  srv.kill(); await wait(200); srv = await start();
+  await stop(srv); srv = await start();
 
   list = [st('a1', A + '/faulty', 'x.mkv'), st('b1', B + '/good', 'y.mkv'), st('a2', A + '/good', 'z.mkv'), st('b2', B + '/good', 'w.mkv')];
   const names = x => x.map(s => s.name.split('\n')[0]).join(' ');
@@ -150,29 +153,29 @@ const count = (re, from) => (out.slice(from).match(re) || []).length;
     check('status not readable by other sites', !s.h['access-control-allow-origin']);
     check('add-on closed to the home network', (await get('/manifest.json', o)).s === 403 && (await get('/stream/movie/tt1.json', o)).s === 403);
     const code = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'))).code, wrongCode = code === '00000000' ? '11111111' : '00000000';
-    const change = k => get('/config', Object.assign({ method: 'POST' }, o), 'k=' + k + '&u=' + encodeURIComponent(A + '/a/manifest.json')).then(x => x.b.toString());
+    const change = k => get('/config', Object.assign({ method: 'POST' }, o), 'k=' + k + '&u=' + encodeURIComponent(A + '/a/manifest.json')).then(shown);
     check('access code: shown on the TV only', (await get('/')).b.includes(code) && !pg.b.includes(code) && /name="k"/.test(pg.b));
     check('access code: wrong or missing is refused', /Wrong access code/.test(await change(wrongCode)) && /Wrong access code/.test(await change('')));
     check('access code: the right one saves', /Settings saved/.test(await change(code)));
     for (let i = 0; i < 5; i++) await change(wrongCode);
-    check('access code: locked after 5 wrong ones, not on the TV itself', /Too many wrong codes/.test(await change(code)) && /Settings saved/.test((await get('/config', { method: 'POST' }, 'u=' + encodeURIComponent(A + '/a/manifest.json'))).b));
+    check('access code: locked after 5 wrong ones, not on the TV itself', /Too many wrong codes/.test(await change(code)) && /Settings saved/.test(shown(await get('/config', { method: 'POST' }, 'u=' + encodeURIComponent(A + '/a/manifest.json')))));
   }
   // buffer size from a fake /proc/meminfo: [memory in kB or whole text, blocks expected, STREMUX_POOL]
   const mem = path.join(dir, 'meminfo'), sizes = [[1600000, 24], [1677721, 24], [1258292, 24], [1258000, 23], [944000, 18], [400000, 12], [2097152, 24], [3145728, 36], [16000000, 48],
     ['', 24], ['MemTotal: none', 24], [null, 24], [400000, 30, 30], [1600000, 6, 6]];
   for (const x of sizes) {
-    srv.kill(); await wait(100); if (fs.existsSync(mem)) fs.unlinkSync(mem);
+    await stop(srv); if (fs.existsSync(mem)) fs.unlinkSync(mem);
     if (x[0] !== null) fs.writeFileSync(mem, typeof x[0] === 'string' ? x[0] : 'MemFree:          300000 kB\nMemTotal:       ' + x[0] + ' kB\nSwapTotal: 9 kB\n');
     srv = await start(Object.assign({ STREMUX_MEMINFO: mem }, x[2] ? { STREMUX_POOL: x[2] } : {}));
     const got = JSON.parse((await get('/status')).b).buffer_max_mb;
     check('buffer with memory ' + JSON.stringify(x[0]) + (x[2] ? ' and STREMUX_POOL=' + x[2] : '') + ': ' + got + ' MB', got === Math.round(x[1] * 4 * MB / 1e6));
   }
-  srv.kill(); await wait(100); fs.writeFileSync(mem, 'MemTotal: 400000 kB\n'); srv = await start({ STREMUX_MEMINFO: mem });
+  await stop(srv); fs.writeFileSync(mem, 'MemTotal: 400000 kB\n'); srv = await start({ STREMUX_MEMINFO: mem });
   const before = list; list = [st('one', B + '/big', 'M.mkv', 400 * MB)]; l = await streams(); list = before;
   const paused = http.get(l[0].url, x => x.pause()); paused.on('error', () => {});
   await wait(1500); const held = JSON.parse((await get('/stats')).b).buffer_mb; paused.abort();
-  check('buffer: the limit is respected (' + held + ' MB)', held === 48);
-  srv.kill(); await wait(200); srv = await start({ STREMUX_NET: '10.255.255.1:443' });
+  check('buffer: the limit is respected (' + held + ' MB)', held <= 48 && held >= 32); // new blocks are asked for a few at a time
+  await stop(srv); srv = await start({ STREMUX_NET: '10.255.255.1:443' });
   slowUntil = 0; const from2 = out.length; await film((await streams())[0].url); await wait(4500);
   check('diagnosis, the line is to blame', /the Internet does not answer, problem on the line/.test(out.slice(from2)));
   check('no titles or addresses in the log', !/7131|\.mkv|tt1/.test(out));

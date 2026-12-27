@@ -36,7 +36,7 @@ dura la scorta, il film si ferma lo stesso.
 
 | Modello | webOS | Node | Collegamento | Prova fatta | Stremux |
 |---|---|---|---|---|---|
-| OLED55BX | 5.6 | 8.12.0 | Cavo | Nessun blocco: 7 minuti a 90 Mbps, circa 50 minuti a 26 Mbps | 1.2.0 |
+| OLED55BX | 5.6 | 8.12.0 | Cavo | Nessun blocco: un film da 59 GB, oltre 2 ore a circa 58 Mbps | 1.3.0 |
 
 Per aggiungere la propria TV, se funziona, usare il modulo
 [It works on my TV](https://github.com/wildheathen/stremux-lg/issues/new?template=works.yml) (in inglese).
@@ -105,8 +105,8 @@ sorgente. È in italiano se il browser è in italiano, altrimenti in inglese.
 
 1. Stremux chiede le sorgenti agli add-on configurati e le ripropone con link che puntano alla TV stessa
    (`http://127.0.0.1:7010`).
-2. Quando parte un film lo scarica a blocchi da 4 MB su 3 connessioni, lo decifra con OpenSSL e lo passa al lettore nell'ordine
-   giusto.
+2. Quando parte un film lo scarica a blocchi su 3 connessioni, fino a 32 MB per richiesta, lo decifra con OpenSSL e lo
+   passa al lettore nell'ordine giusto.
 3. Tiene pronta una scorta, in base alla memoria della TV: circa 100 MB con 1,6 GB di RAM, cioè 8 secondi a 90 Mbps, e
    tra 50 e 200 MB sulle altre TV. Inoltre riapre le connessioni che si fermano.
 
@@ -146,6 +146,7 @@ server finti:
 node test/test.js
 node test/faults.js
 node test/recovery.js
+node test/requests.js
 sudo env "PATH=$PATH" sh test/install.sh   # l'installazione, solo su Linux
 ```
 

@@ -31,9 +31,15 @@ const srv = cp.spawn(process.execPath, [path.join(__dirname, '..', 'tv', 'server
 let out = ''; srv.stdout.on('data', d => out += d); srv.stderr.on('data', d => out += d);
 (async () => {
   for (let i = 0; i < 40; i++) { await wait(500); if (await get('/').then(() => true, () => false)) break; }
-  const post = u => get('/config', { method: 'POST' }, 'u=' + encodeURIComponent(u));
-  assert(/Invalid address/.test((await post('ftp://x')).b.toString()));
-  assert(/Settings saved/.test((await post('http://127.0.0.1:7111/a/manifest.json')).b.toString()));
+  // only the message shown: the page always contains every text, for the translations
+  const post = u => get('/config', { method: 'POST' }, 'u=' + encodeURIComponent(u)).then(x => (/role="status">([^<]*)/.exec(x.b.toString()) || [])[1]);
+  assert(/Invalid address/.test(await post('ftp://x')));
+  assert(/Settings saved/.test(await post('http://127.0.0.1:7111/a/manifest.json')));
+  // the page Stremio opens to install an add-on carries its address inside, encoded or not
+  const inside = 'http://127.0.0.1:7111/a/manifest.json', stremio = 'https://app.strem.io/shell-v4.4/#/addons/community/all?addon=';
+  for (const u of [stremio + encodeURIComponent(inside), stremio + inside, stremio + encodeURIComponent(inside) + '&x=1'])
+    assert(/Settings saved/.test(await post(u)), 'link of the Stremio page: ' + u);
+  assert(/Invalid address/.test(await post(stremio + '%E0%A4%A')));
   assert.strictEqual((await get('/config', { method: 'POST', headers: { origin: 'http://evil.example' } }, 'u=x')).s, 403);
   assert.strictEqual((await get('/', { headers: { host: 'evil.example' } })).s, 403);
   assert.deepStrictEqual(JSON.parse((await get('/manifest.json')).b).idPrefixes, ['tt']);

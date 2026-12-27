@@ -35,7 +35,7 @@ longer than the buffer lasts, the film stops all the same.
 
 | Model | webOS | Node | Connection | Test | Stremux |
 |---|---|---|---|---|---|
-| OLED55BX | 5.6 | 8.12.0 | Cable | No stops: 7 minutes at 90 Mbps, about 50 minutes at 26 Mbps | 1.2.0 |
+| OLED55BX | 5.6 | 8.12.0 | Cable | No stops: a 59 GB film, over 2 hours at about 58 Mbps | 1.3.0 |
 
 Does it work on your TV? Add it with the
 [It works on my TV](https://github.com/wildheathen/stremux-lg/issues/new?template=works.yml) form.
@@ -102,8 +102,8 @@ to blame. It is in English, or in Italian if your browser is.
 
 1. Stremux asks your add-ons for their sources and offers them again, with links that point to the TV itself
    (`http://127.0.0.1:7010`).
-2. When a film starts it downloads it in 4 MB blocks over 3 connections, decrypts it with OpenSSL and hands it to the player
-   in the right order.
+2. When a film starts it downloads it in blocks over 3 connections, up to 32 MB per request, decrypts it with
+   OpenSSL and hands it to the player in the right order.
 3. It keeps a buffer ready, sized on the memory of the TV: about 100 MB with 1.6 GB of RAM, or 8 seconds at 90 Mbps, and
    between 50 and 200 MB on other TVs. It also reopens the connections that stall.
 
@@ -141,6 +141,7 @@ server:
 node test/test.js
 node test/faults.js
 node test/recovery.js
+node test/requests.js
 sudo env "PATH=$PATH" sh test/install.sh   # the installer, on Linux only
 ```
 

@@ -378,6 +378,8 @@ function proxy(req, res, item) {
 // ---- block proxy: several connections at once and a fixed buffer ----
 // A single connection to the debrid service sometimes collapses for a few seconds: here the film is downloaded in blocks
 // over several connections, and one that stalls is reopened. Blocks are reused, so memory use stays fixed.
+// One request covers up to LONG blocks in a row: links have been seen to die after about 5000 requests, and a request for
+// every block makes 14000 of them in a 59 GB film.
 // Number of blocks from the text of /proc/meminfo: 24 (about 100 MB) between 1.2 and 2 GB of RAM, in proportion below and
 // above, never fewer than 12 or more than 48. Only 24, on a TV with about 1.6 GB, was tried with real films.
 function poolSize(meminfo) {
@@ -386,12 +388,11 @@ function poolSize(meminfo) {
   return Math.max(12, Math.min(48, Math.floor(24 * (gb < 1.2 ? gb / 1.2 : Math.max(1, gb / 2)))));
 }
 function meminfo() { try { return fs.readFileSync(process.env.STREMUX_MEMINFO || '/proc/meminfo', 'utf8'); } catch (e) { return ''; } }
-const SEG = 4 * 1024 * 1024, POOL = +process.env.STREMUX_POOL || poolSize(meminfo()), CONNS = 3, PIECE = 256 * 1024;
+const SEG = 4 * 1024 * 1024, POOL = +process.env.STREMUX_POOL || poolSize(meminfo()), CONNS = 3, LONG = Math.min(8, Math.floor(POOL / 3)), PIECE = 256 * 1024;
 const SLOW_MS = 2000, SLOW_BYTES = 512 * 1024, HEAD_MS = 1500, GIVE_UP_MS = +process.env.STREMUX_GIVEUP || 60000, RAISE = 8, START_MS = Math.min(IDLE, 10000);
 const pool = { free: [], used: 0 }, clients = new Set();
 let requests = 0;
-function take(held) {
-  if (held >= 4 && pool.used >= POOL) return null; // every request is guaranteed 4 blocks
+function take() {
   pool.used++;
   return pool.free.pop() || Buffer.allocUnsafeSlow(SEG);
 }
@@ -430,20 +431,47 @@ function multi(req, res, item) {
   const leaving = new Set(); // blocks already handed to the socket but not sent yet
   res.on('close', cleanup); res.on('finish', cleanup); res.on('error', cleanup);
 
+  // A block belongs ('by') to the connection that has requested it, even before its turn comes; 'conn' is only set on the
+  // one arriving now.
+  function append() {
+    const s = { from: next, len: Math.min(SEG, end - next + 1), buf: null, got: 0, sent: 0, acked: 0, tries: 0, held: 0, by: null, conn: null, timer: null };
+    next += s.len; segs.push(s);
+    return s;
+  }
+  // How many more blocks can be kept in memory: every request is guaranteed 4, and the one the player waits for always fits
+  const room = () => Math.max(POOL - pool.used, 4 - held, segs.length && !segs[0].buf ? 1 : 0);
+  const keep = s => { if (!s.buf) { s.buf = take(); held++; } };
+  // How many blocks to request at once: at most half of what the player already has, so that even a connection three times
+  // slower than the film finishes in time, and a third of the memory. With little data ready it goes back to one block.
+  const span = () => Math.max(1, Math.min(LONG, Math.floor(ready() / 2 / SEG)));
   function schedule() {
-    while (!closed && active < conns && next <= end) {
-      const buf = take(held);
-      if (!buf) return;
-      held++;
-      const s = { from: next, len: Math.min(SEG, end - next + 1), buf, got: 0, sent: 0, acked: 0, tries: 0, held: 0, conn: null, timer: null };
-      next += s.len; segs.push(s); active++;
+    while (!closed && active < conns) {
+      let i = segs.findIndex(x => !x.by && x.got < x.len), need = 0;
+      if (i < 0) { if (next > end) return; append(); i = segs.length - 1; }
+      const s = segs[i];
+      for (let n = span(); n > 0; n--, i++) {
+        const x = segs[i] || (next <= end && append());
+        if (!x || x.by || (x !== s && x.got)) break;
+        if (!x.buf) need++;
+      }
+      // Ask only for what fits in memory now. A connection left waiting keeps up to 6 MB in the network memory of the TV: its
+      // network card runs out of it and loses packets.
+      if (need > room()) return;
+      active++;
       fetch(s);
     }
+  }
+  const release = c => segs.forEach(x => { if (x.by === c) x.by = null; }); // its blocks can go to another connection
+  function leave(c) { // the source has given all it promised, which was less than requested: not a fault
+    const s = c.s;
+    if (closed || s.conn !== c) return;
+    s.conn = null; drop(c); release(c); active--;
+    schedule();
   }
 
   function retry(s, c, reason) {
     if (closed || s.conn !== c) return;
-    s.conn = null; drop(c);
+    s.conn = null; drop(c); release(c); s.by = s; // this block will be requested again here, the ones after it by anyone
     if (!headed) {
       const single = () => { if (closed) return; note('film on a single connection: ' + reason); cleanup(); proxy(req, res, item); };
       if (!s.tries++ && /^status 5|^E/.test(reason)) { s.timer = setTimeout(() => fetch(s), 400); return; } // often temporary
@@ -452,12 +480,12 @@ function multi(req, res, item) {
       if (reason === 'no answer') judge(item.u, false);
       return rescue(item, 0).then(ok => { if (!closed) ok ? fetch(s) : single(); });
     }
-    if (s.got === c.start) {
+    if (!c.got) {
       suspect(item.u);
       const f = finals.get(item.u);
       // a source that hangs or sends error pages never counts as down: after a while without data look elsewhere all the same
       if ((f && f.bad && f.linkDown) || (failSince && Date.now() - failSince > START_MS)) rescue(item, total).then(ok => {
-        if (ok && !closed && s.conn && !s.conn.up) { drop(s.conn); fetch(s); } // still waiting for the old source: move to the new one
+        if (ok && !closed && s.conn && !s.conn.up) { drop(s.conn); release(s.conn); fetch(s); } // still waiting for the old source: move to the new one
       });
     }
     if (!failSince) failSince = Date.now(); // give up only after a minute without receiving anything
@@ -468,13 +496,21 @@ function multi(req, res, item) {
     log('block resumed: ' + reason + ' (block at ' + inMB(s.from) + ' MB' + (s === segs[0] ? ', the one the player waits for' : '') + ', attempt ' + s.tries
       + ', ' + (s.got >> 10) + ' of ' + (s.len >> 10) + ' KB, ' + ((Date.now() - c.t0) / 1000).toFixed(1) + ' s, server ' + serverName(f ? f.u : item.u) + ')');
     s.timer = setTimeout(() => fetch(s), reason === 'slow' || reason === 'holding up the film' ? 0 : Math.min(200 * s.tries, 1500));
+    schedule();
   }
 
   function fetch(s) {
     if (closed) return;
-    const c = { closed: false, req: null, up: null, agents, t: Date.now(), t0: Date.now(), mark: s.got, start: s.got, slow: 0 };
-    s.conn = c;
-    const h = Object.assign({}, base, { Range: 'bytes=' + (s.from + s.got) + '-' + (s.from + s.len - 1) });
+    // s: block arriving now; got: bytes received; t and mark: last speed check; t1 and got1: start of the current block
+    const c = { closed: false, req: null, up: null, agents, s, got: 0, t: Date.now(), t0: Date.now(), mark: 0, t1: Date.now(), got1: 0, slow: 0 };
+    s.conn = s.by = c; keep(s);
+    let last = s;
+    if (headed) for (let i = segs.indexOf(s) + 1, n = span(); n > 1; i++, n--) {
+      const x = segs[i] || (next <= end && append());
+      if (!x || x.by || x.got || (!x.buf && room() < 1)) break;
+      x.by = c; keep(x); last = x;
+    }
+    const h = Object.assign({}, base, { Range: 'bytes=' + (s.from + s.got) + '-' + (last.from + last.len - 1) });
     openUp(item.u, 'GET', h, c, (e, up) => {
       if (closed || s.conn !== c) { if (up) up.destroy(); return; }
       if (e) return retry(s, c, why(e));
@@ -493,21 +529,28 @@ function multi(req, res, item) {
         conns = CONNS; schedule(); calibrate();
       } else if (+cr[3] !== total) return retry(s, c, 'file changed');
       up.on('data', d => {
-        if (closed || s.conn !== c) return;
-        const n = Math.min(d.length, s.len - s.got);
-        d.copy(s.buf, s.got, 0, n);
-        s.got += n; stats.bytes += n; failSince = 0;
-        if (s.got >= s.len) {
-          s.conn = null; active--; healthy(item.u);
-          if (+cr[2] >= s.from + s.len) drop(c); // the server sends more than requested
-          const speed = (s.got - c.start) / Math.max(1, Date.now() - c.t0);
+        while (d.length && !closed && c.s.conn === c) {
+          const s = c.s, n = Math.min(d.length, s.len - s.got);
+          d.copy(s.buf, s.got, 0, n); d = d.slice(n);
+          s.got += n; c.got += n; stats.bytes += n; failSince = 0;
+          if (s.got < s.len) break;
+          healthy(item.u);
+          const speed = (c.got - c.got1) / Math.max(1, Date.now() - c.t1);
           usual = usual ? usual * 0.8 + speed * 0.2 : speed;
           if (++good >= RAISE && conns < CONNS) { good = 0; conns++; }
-          schedule();
+          s.conn = null;
+          const x = segs[segs.indexOf(s) + 1];
+          if (!x || x.by !== c) { // that was the last one
+            active--;
+            if (+cr[2] >= s.from + s.len) drop(c); // the server sends more than requested
+            schedule();
+            break;
+          }
+          c.s = x; x.conn = c; c.t1 = Date.now(); c.got1 = c.got;
         }
         pump();
       });
-      const cut = () => retry(s, c, 'cut off');
+      const cut = () => c.s.from + c.s.got > +cr[2] ? leave(c) : retry(c.s, c, 'cut off');
       up.on('end', cut); up.on('aborted', cut); up.on('close', cut); up.on('error', cut);
     }, item.n);
   }
@@ -536,7 +579,7 @@ function multi(req, res, item) {
   }
 
   // Current speed of a connection, in bytes per millisecond; undefined if it is too early to tell
-  const rate = (c, s, now) => now - c.t > 500 ? (s.got - c.mark) / (now - c.t) : c.rate;
+  const rate = (c, now) => now - c.t > 500 ? (c.got - c.mark) / (now - c.t) : c.rate;
   // The player is waiting for the first block while at least a whole block is already downloaded behind it
   const heldUp = () => segs.length > 1 && segs[0].got === segs[0].sent && waiting < PIECE && segs.reduce((n, s) => n + s.got - s.sent, 0) >= SEG;
   let ticked = Date.now();
@@ -552,19 +595,19 @@ function multi(req, res, item) {
       // A block that holds up the film gets little patience, however many times it has been reopened already. Only once the
       // source has answered: a slow answer is left to the rule below, which waits longer every time.
       if (s === segs[0] && held && c.up) {
-        if (!c.since) { c.since = now; c.from = s.got; }
+        if (!c.since) { c.since = now; c.from = c.got; }
         else if (now - c.since >= HEAD_MS) {
-          if ((s.got - c.from) / (now - c.since) <= usual / 2) return retry(s, c, 'holding up the film');
-          c.since = now; c.from = s.got;
+          if ((c.got - c.from) / (now - c.since) <= usual / 2) return retry(s, c, 'holding up the film');
+          c.since = now; c.from = c.got;
         }
       } else c.since = 0;
       // if all of them slow down together the problem is upstream: reopening them at once would only waste time
-      const others = segs.filter(x => x !== s && x.conn && rate(x.conn, x, now) !== undefined).map(x => rate(x.conn, x, now));
+      const others = segs.filter(x => x !== s && x.conn && rate(x.conn, now) !== undefined).map(x => rate(x.conn, now));
       const allSlow = others.length > 0 && others.every(v => v < min);
       // the block the player is waiting for cannot be much slower than the others: reopen it earlier
-      if (!allSlow && s === segs[0] && s.tries < 4 && now - c.t0 > 1500 && (s.got - c.start) / (now - c.t0) < usual / 4) return retry(s, c, 'slow');
+      if (!allSlow && s === segs[0] && s.tries < 4 && now - c.t1 > 1500 && (c.got - c.got1) / (now - c.t1) < usual / 4) return retry(s, c, 'slow');
       if (now - c.t < SLOW_MS * Math.min(1 + s.tries, 5)) return;
-      c.rate = (s.got - c.mark) / (now - c.t); c.t = now; c.mark = s.got;
+      c.rate = (c.got - c.mark) / (now - c.t); c.t = now; c.mark = c.got;
       if (c.rate >= min) { c.slow = 0; return; }
       if (allSlow) diagnose('slowdown');
       if (!allSlow || ++c.slow >= 3) retry(s, c, 'slow');
@@ -650,7 +693,7 @@ function sample() {
   now.t = t; now.bytes = stats.bytes; now.out = stats.out;
 }
 setInterval(sample, TICK_MS).unref();
-function isFull() { return now.ready > (POOL - CONNS - 2) * SEG; }
+function isFull() { return now.ready > (POOL - LONG - 3) * SEG; } // it is topped up LONG blocks at a time
 function status(query) { // the page only asks for the samples it does not have yet
   const mb = n => Math.round(n / MB), since = +query.film === filmCount ? +query.since || 0 : 0;
   return {
@@ -692,11 +735,15 @@ function refuse(code) { // the reason for refusing a change from the home networ
   return 'Wrong access code: nothing has changed.';
 }
 
+function addonAddress(u) { // also from the page Stremio opens to install an add-on (...?addon=<address>)
+  const m = /[?&]addon=([^&]+)/.exec(u);
+  if (m) try { u = decodeURIComponent(m[1]); } catch (e) {}
+  return u.replace(/^stremio:\/\//i, 'https://');
+}
 function configure(body, local) {
   const form = require('querystring').parse(body), no = local ? null : refuse(form.k);
   if (no) return Promise.resolve(no);
-  const list = [].concat(form.u || '').join('\n').split(/\s+/).filter(Boolean).slice(0, 5)
-    .map(u => u.replace(/^stremio:\/\//i, 'https://'));
+  const list = [].concat(form.u || '').join('\n').split(/\s+/).filter(Boolean).slice(0, 5).map(addonAddress);
   if (!list.length) return Promise.resolve('No address entered: nothing has changed.');
   if (list.some(u => !(TEST ? /^https?:\/\/\S+\/manifest\.json$/i : /^https:\/\/\S+\/manifest\.json$/i).test(u)))
     return Promise.resolve('Invalid address: it must start with https:// and end with manifest.json.');
