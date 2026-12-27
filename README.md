@@ -35,7 +35,7 @@ longer than the buffer lasts, the film stops all the same.
 
 | Model | webOS | Node | Connection | Test | Stremux |
 |---|---|---|---|---|---|
-| OLED55BX | 5.6 | 8.12.0 | Cable | No stops: 7 minutes at 90 Mbps, about 50 minutes at 26 Mbps | 1.2.0 |
+| OLED55BX | 5.6 | 8.12.0 | Cable | No stops: a 59 GB film, over 2 hours at about 58 Mbps | 1.3.0 |
 
 Does it work on your TV? Add it with the
 [It works on my TV](https://github.com/wildheathen/stremux-lg/issues/new?template=works.yml) form.

@@ -36,7 +36,7 @@ dura la scorta, il film si ferma lo stesso.
 
 | Modello | webOS | Node | Collegamento | Prova fatta | Stremux |
 |---|---|---|---|---|---|
-| OLED55BX | 5.6 | 8.12.0 | Cavo | Nessun blocco: 7 minuti a 90 Mbps, circa 50 minuti a 26 Mbps | 1.2.0 |
+| OLED55BX | 5.6 | 8.12.0 | Cavo | Nessun blocco: un film da 59 GB, oltre 2 ore a circa 58 Mbps | 1.3.0 |
 
 Per aggiungere la propria TV, se funziona, usare il modulo
 [It works on my TV](https://github.com/wildheathen/stremux-lg/issues/new?template=works.yml) (in inglese).
