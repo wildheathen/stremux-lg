@@ -1,17 +1,19 @@
-// Few long requests instead of many short ones, and what long requests must not break: node test/requests.js [server.js to test] [one case, from 1 to 5]
+// Few long requests instead of many short ones, and what long requests must not break: node test/requests.js [server.js to test] [one case, from 1 to 6]
 // On a TV run one case at a time: all together they need more than 500 MB.
-// Ports 7141-7146. Some services stop answering on a link after about 5000 requests: a long film must stay well below.
+// Ports 7141-7147. Some services stop answering on a link after about 5000 requests: a long film must stay well below.
 const http = require('http'), crypto = require('crypto'), cp = require('child_process'), fs = require('fs'), os = require('os'), path = require('path');
 const target = process.argv[2] || path.join(__dirname, '..', 'tv', 'server.js');
 const MB = 1024 * 1024, SIZE = 400 * MB + 4321, LOOP = 1048583; // the film repeats a block whose length is a prime number: no two 4 MB blocks are alike
 const loop = crypto.randomBytes(LOOP), twice = Buffer.concat([loop, loop]);
 const bytes = (a, n) => { const p = a % LOOP; return twice.slice(p, p + Math.min(n, LOOP)); }; // at most LOOP bytes from position a
-const seen = {}; let stuck = 0, parked = 0;
+const seen = {}; let refuse = false, stuck = 0, parked = 0;
 const answer = (q, r) => {
   const m = /bytes=(\d+)-(\d*)/.exec(q.headers.range || 'bytes=0-'), a = +m[1]; let b = m[2] ? Math.min(+m[2], SIZE - 1) : SIZE - 1;
   if (q.url === '/narrow') b = Math.min(b, a + 10 * MB - 1); // this source never gives more than 10 MB at a time
   const me = seen[q.url] = seen[q.url] || { asked: 0, sent: 0 };
   me.asked++;
+  if (/^\/link/.test(q.url)) { r.writeHead(302, { location: '/shared?token=SECRETSECRETSECRETSECRET1234' }); return r.end(); }
+  if (/^\/shared/.test(q.url) && refuse) { r.writeHead(400); return r.end('Invalid Presigned Token'); }
   r.writeHead(206, { 'content-length': b - a + 1, 'content-range': `bytes ${a}-${b}/${SIZE}` });
   const speed = q.url === '/narrow' ? 9e6 : 1e8, t0 = Date.now(); let p = a, over = false; // bytes per second of one connection
   r.on('close', () => { over = true; });
@@ -87,6 +89,18 @@ const cases = [
     const srv = await start(7146, { STREMUX_POOL: 12 });
     const r = await Promise.all([watch(srv, 'two', 4e7), watch(srv, 'two', 4e7, 200 * MB), watch(srv, 'two', 4e7, SIZE - 30 * MB)]);
     check('three requests sharing a small buffer: longest wait ' + Math.max.apply(0, r.map(x => x.gap)) + ' ms', r.every(x => x.right && x.gap < 1500));
+    return srv;
+  },
+  async () => { // two links of the add-on lead to the same address, which is what the service counts
+    const srv = await start(7147), film = async () => JSON.parse(await new Promise(ok => http.get({ host: '127.0.0.1', port: 7147, path: '/status', agent: false }, x => { let b = ''; x.on('data', d => b += d); x.on('end', () => ok(b)); }))).film;
+    const one = await watch(srv, 'link1', 4e7, SIZE - 100 * MB), key = Object.keys(seen).find(x => /^\/shared/.test(x)), first = seen[key].asked, shown1 = (await film()).requests;
+    check('requests counted: ' + shown1 + ' of ' + first, one.right && first > 4 && shown1 === first);
+    const two = await watch(srv, 'link2', 4e7, SIZE - 100 * MB), shown2 = (await film()).requests;
+    check('same address from another link: the count goes on, ' + shown2 + ' of ' + seen[key].asked, two.right && seen[key].asked > first && shown2 === seen[key].asked);
+    check('log: the film line has the count', /film at .* reopened \d+, requests to this link \d+\n/.test(srv.out));
+    refuse = true; await watch(srv, 'link1', 4e7, SIZE - 100 * MB); await wait(200);
+    check('log: a refused link says after how many requests', new RegExp('status 400: Invalid Presigned Token, requests so far ' + (shown2 + 1) + '\\n').test(srv.out));
+    check('log: no links', !/SECRET|7141/.test(srv.out));
     return srv;
   }
 ];

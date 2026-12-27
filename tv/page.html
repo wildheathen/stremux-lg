@@ -67,7 +67,8 @@ button:hover,.a:hover{background:#dbd2ff}
 <div class="l"><div><i style="background:var(--net)"></i><span class="p">Download</span><p class="n" id="vd"></p></div><div><i style="background:var(--film)"></i><span class="p">Film</span><p class="n" id="vf"></p></div></div><div class="g" id="gv"></div></section>
 <section class="c x" id="cn" hidden><h2>Since the film started</h2><dl>
 <div><dt>Data downloaded</dt><dd id="ns"></dd></div><div><dt>Top speed</dt><dd id="np"></dd></div>
-<div><dt>Lowest buffer</dt><dd id="nm"></dd></div><div><dt>Connections reopened</dt><dd id="nr"></dd></div></dl></section>
+<div><dt>Lowest buffer</dt><dd id="nm"></dd></div><div><dt>Connections reopened</dt><dd id="nr"></dd></div>
+<div><dt>Requests to this link</dt><dd id="nq"></dd></div></dl></section>
 <section class="c x"><h2>Latest events</h2><ul id="e"><li>No problems so far.</li></ul></section>
 <details class="c x" id="ct" hidden><summary>Data table</summary><table><thead><tr><th scope="col">Time</th><th scope="col">Buffer (MB)</th><th scope="col">Download (Mbps)</th><th scope="col">Film (Mbps)</th></tr></thead><tbody id="tb"></tbody></table></details>
 <details class="c x"{{OPEN}}><summary>Settings</summary>
@@ -84,7 +85,7 @@ var samples = [], capacity = 100, now = 0, picked = null, WINDOW = 6e5, ITALIAN 
 var IT = {
   'Reading the status...': 'Lettura dello stato in corso...', 'Now playing': 'Film', 'Last film': 'Ultimo film', 'Buffer': 'Scorta', 'Speed': 'Velocità',
   'Download': 'Scaricamento', 'Since the film started': 'Da quando è partito il film', 'Data downloaded': 'Dati scaricati', 'Top speed': 'Velocità massima',
-  'Lowest buffer': 'Scorta minima', 'Connections reopened': 'Connessioni riaperte', 'Latest events': 'Ultimi eventi', 'No problems so far.': 'Nessun problema registrato.',
+  'Lowest buffer': 'Scorta minima', 'Connections reopened': 'Connessioni riaperte', 'Requests to this link': 'Richieste a questo link', 'Latest events': 'Ultimi eventi', 'No problems so far.': 'Nessun problema registrato.',
   'Data table': 'Tabella dei dati', 'Time': 'Ora', 'Buffer (MB)': 'Scorta (MB)', 'Download (Mbps)': 'Scaricamento (Mbps)', 'Settings': 'Configurazione', 'Save': 'Salva',
   'Paste the address of your add-on (it ends with manifest.json). If you have more than one, write one per line. The new list replaces the current one.':
     'Incollare l\'indirizzo dell\'add-on (finisce con manifest.json). Se sono più di uno, scriverne uno per riga. L\'elenco sostituisce quello attuale.',
@@ -238,7 +239,7 @@ function show(x) {
     $('fb').style.width = 'calc(' + (part * 100).toFixed(2) + '% - 2px)';
     $('fs').textContent = ITALIAN ? 'Il lettore è al ' + num(part * 100) + '% del file.' : 'The player is at ' + num(part * 100) + '% of the file.';
     $('ns').textContent = size(f.downloaded_mb); $('np').textContent = num(f.peak_mbps) + ' Mbps';
-    $('nm').textContent = f.lowest_buffer_mb === null ? t('measuring') : num(f.lowest_buffer_mb) + ' MB'; $('nr').textContent = num(f.reopened);
+    $('nm').textContent = f.lowest_buffer_mb === null ? t('measuring') : num(f.lowest_buffer_mb) + ' MB'; $('nr').textContent = num(f.reopened); $('nq').textContent = num(f.requests);
   }
   $('sm').textContent = x.playing ? num(x.buffer_mb) + ' MB' : '0 MB';
   $('ss').textContent = !x.playing || paused || x.buffer_s === null ? '' : x.buffer_s === 1 ? t('1 second of film') : x.buffer_s + (ITALIAN ? ' secondi di film' : ' seconds of film');

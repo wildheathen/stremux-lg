@@ -186,6 +186,16 @@ function manifest() {
 const finals = new Map();
 const ASK_MS = 3000; // with several failing connections, the link is asked again at most every 3 seconds
 
+// Requests sent to each address since Stremux started. Some services disable an address after a number of them (5000 on one of
+// them), and give the same one to several add-ons: so they are counted by address, not by add-on link.
+const tally = new Map();
+function count(target) {
+  const n = (tally.get(target) || 0) + 1;
+  tally.delete(target); tally.set(target, n); // the ones in use stay, the oldest goes
+  if (tally.size > 200) tally.delete(tally.keys().next().value);
+}
+const requestsTo = link => { const c = finals.get(link); return (c && tally.get(c.u)) || 0; };
+
 function suspect(link) { // called when a connection closes without having delivered anything
   const c = finals.get(link);
   if (c && ++c.fails >= 2) c.bad = true;
@@ -202,7 +212,8 @@ function openUp(link, method, headers, state, cb, name) { // follows redirects a
     if (!hops) chain.length = 0;
     chain.push(serverName(target));
     const refused = what => log('link failed: ' + (old ? 'address used before' : 'add-on link') + ', ' + chain.join(' -> ')
-      + ' (address #' + mark(target) + '), ' + what);
+      + ' (address #' + mark(target) + '), ' + what + ', requests so far ' + tally.get(target));
+    count(target);
     let answered = false;
     const failed = (e, res) => { // try the other way, if there is one left
       if (state.closed) { if (res) res.destroy(); return; }
@@ -619,7 +630,7 @@ function multi(req, res, item) {
     return n;
   };
   const me = { schedule, ready,
-    info: () => headed ? { total, pos: segs.length ? segs[0].from + segs[0].sent : next, moved } : null };
+    info: () => headed ? { total, pos: segs.length ? segs[0].from + segs[0].sent : next, moved, link: item.u } : null };
   clients.add(me);
   schedule();
 }
@@ -678,7 +689,7 @@ function sample() {
     if (!film || film.total !== main.i.total) {
       film = { total: main.i.total, bytes0: now.bytes, retries0: stats.retries, peak: 0, low: null, full: false }; series = []; filmCount++; noted = 0;
     }
-    film.pos = main.i.pos; film.bytes = stats.bytes - film.bytes0; film.retries = stats.retries - film.retries0;
+    film.link = main.i.link; film.pos = main.i.pos; film.bytes = stats.bytes - film.bytes0; film.retries = stats.retries - film.retries0;
     film.peak = Math.max(film.peak, now.down);
     if (isFull()) film.full = true;
     if (film.full) film.low = film.low === null ? now.ready : Math.min(film.low, now.ready); // the initial filling does not count
@@ -686,7 +697,7 @@ function sample() {
     if (t - noted >= NOTE_MS) { // the page only keeps 10 minutes: the log keeps the whole film
       noted = t;
       log('film at ' + Math.round(film.pos / MB) + ' of ' + Math.round(film.total / MB) + ' MB: buffer ' + Math.round(now.ready / MB) + ' MB, download '
-        + Math.round(now.down) + ' Mbps, player ' + Math.round(now.play) + ' Mbps, reopened ' + film.retries);
+        + Math.round(now.down) + ' Mbps, player ' + Math.round(now.play) + ' Mbps, reopened ' + film.retries + ', requests to this link ' + requestsTo(film.link));
     }
     if (series.length > SAMPLES) series.shift();
   }
@@ -702,7 +713,7 @@ function status(query) { // the page only asks for the samples it does not have 
     full: isFull(), reopened: stats.retries, version: VERSION, events,
     film: film && {
       total_mb: mb(film.total), position_mb: mb(film.pos), downloaded_mb: mb(film.bytes), peak_mbps: Math.round(film.peak),
-      lowest_buffer_mb: film.low === null ? null : mb(film.low), reopened: film.retries
+      lowest_buffer_mb: film.low === null ? null : mb(film.low), reopened: film.retries, requests: requestsTo(film.link)
     },
     samples: series.filter(x => x[0] > since)
   };

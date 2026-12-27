@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- The status page and the log say how many requests the link of the film has received: some services disable a link after a
+  number of them. When a link is refused, the log says after how many.
+
 ## [1.3.0] - 2026-12-27
 
 ### Added
