@@ -1,4 +1,5 @@
-// Few long requests instead of many short ones, and what long requests must not break: node test/requests.js [server.js to test]
+// Few long requests instead of many short ones, and what long requests must not break: node test/requests.js [server.js to test] [one case, from 1 to 5]
+// On a TV run one case at a time: all together they need more than 500 MB.
 // Ports 7141-7146. Some services stop answering on a link after about 5000 requests: a long film must stay well below.
 const http = require('http'), crypto = require('crypto'), cp = require('child_process'), fs = require('fs'), os = require('os'), path = require('path');
 const target = process.argv[2] || path.join(__dirname, '..', 'tv', 'server.js');
@@ -88,7 +89,7 @@ const cases = [
     return srv;
   }
 ];
-Promise.all(cases.map(f => f())).then(all => Promise.all(all.map(s => s.stop()))).then(() => {
+Promise.all(cases.filter((f, i) => !process.argv[3] || i === process.argv[3] - 1).map(f => f())).then(all => Promise.all(all.map(s => s.stop()))).then(() => {
   fake.close();
   console.log(errors.length ? 'FAILED ' + errors.length : 'ALL OK'); process.exit(errors.length ? 1 : 0);
 });

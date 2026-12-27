@@ -146,6 +146,7 @@ server finti:
 node test/test.js
 node test/faults.js
 node test/recovery.js
+node test/requests.js
 sudo env "PATH=$PATH" sh test/install.sh   # l'installazione, solo su Linux
 ```
 
