@@ -105,8 +105,8 @@ sorgente. È in italiano se il browser è in italiano, altrimenti in inglese.
 
 1. Stremux chiede le sorgenti agli add-on configurati e le ripropone con link che puntano alla TV stessa
    (`http://127.0.0.1:7010`).
-2. Quando parte un film lo scarica a blocchi da 4 MB su 3 connessioni, lo decifra con OpenSSL e lo passa al lettore nell'ordine
-   giusto.
+2. Quando parte un film lo scarica a blocchi su 3 connessioni, fino a 32 MB per richiesta, lo decifra con OpenSSL e lo
+   passa al lettore nell'ordine giusto.
 3. Tiene pronta una scorta, in base alla memoria della TV: circa 100 MB con 1,6 GB di RAM, cioè 8 secondi a 90 Mbps, e
    tra 50 e 200 MB sulle altre TV. Inoltre riapre le connessioni che si fermano.
 

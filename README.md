@@ -102,8 +102,8 @@ to blame. It is in English, or in Italian if your browser is.
 
 1. Stremux asks your add-ons for their sources and offers them again, with links that point to the TV itself
    (`http://127.0.0.1:7010`).
-2. When a film starts it downloads it in 4 MB blocks over 3 connections, decrypts it with OpenSSL and hands it to the player
-   in the right order.
+2. When a film starts it downloads it in blocks over 3 connections, up to 32 MB per request, decrypts it with
+   OpenSSL and hands it to the player in the right order.
 3. It keeps a buffer ready, sized on the memory of the TV: about 100 MB with 1.6 GB of RAM, or 8 seconds at 90 Mbps, and
    between 50 and 200 MB on other TVs. It also reopens the connections that stall.
 
