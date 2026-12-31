@@ -3,8 +3,11 @@
 const http = require('http'), crypto = require('crypto'), cp = require('child_process'), fs = require('fs'), os = require('os'), path = require('path');
 const target = process.argv[2] || path.join(__dirname, '..', 'tv', 'server.js');
 const MB = 1024 * 1024, data = crypto.randomBytes(24 * MB + 777), wrong = crypto.randomBytes(24 * MB + 778);
+// an MKV: a header, then a block that says how long the rest is
+const segment = Buffer.from('1853806701' + '00000000000000', 'hex'); segment.writeUIntBE(data.length - 24, 6, 6);
+const mkv = Buffer.concat([Buffer.from('1a45dfa387' + '42828400000000', 'hex'), segment, data.slice(24)]), PART = 9 * MB;
 const A = 'http://127.0.0.1:7131', B = 'http://127.0.0.2:7131';
-let list = [], broken = false, silent = false, first503 = 0, slowUntil = 0, asked = 0, cuts = 0, heldUntil = 0, lates = 0;
+let list = [], broken = false, silent = false, first503 = 0, slowUntil = 0, asked = 0, heads = 0, cuts = 0, heldUntil = 0, lates = 0;
 const st = (name, u, filename, size) => ({ name, url: u, behaviorHints: { filename, videoSize: size } });
 const answer = (q, r) => {
   q.url = q.url.replace(/\?.*/, '');
@@ -41,7 +44,8 @@ const answer = (q, r) => {
   if (q.url === '/big') { // 400 MB of zeros
     r.writeHead(206, { 'content-length': m[2] - a + 1, 'content-range': `bytes ${a}-${m[2]}/${400 * MB}` }); return r.end(Buffer.alloc(m[2] - a + 1));
   }
-  const body = q.url === '/other' ? wrong : data, b = m[2] ? Math.min(+m[2], body.length - 1) : body.length - 1;
+  if (m[2] === '255') heads++;
+  const body = q.url === '/other' ? wrong : q.url === '/whole' ? mkv : q.url === '/part' ? mkv.slice(0, PART) : data, b = m[2] ? Math.min(+m[2], body.length - 1) : body.length - 1;
   r.writeHead(206, { 'content-length': b - a + 1, 'content-range': `bytes ${a}-${b}/${body.length}` });
   if (q.url !== '/slow') return r.end(body.slice(a, b + 1));
   if (a >= 4 * MB && !slowUntil) slowUntil = Date.now() + 5000; // from here on all connections run at 0.4 Mbps for 5 seconds
@@ -91,6 +95,22 @@ const count = (re, from) => (out.slice(from).match(re) || []).length;
   l = await streams(); t = Date.now(); r = await film(l[0].url);
   check('a single 503 at the start: plays without asking for the list again (' + (Date.now() - t) + ' ms)', r.b.equals(data) && asked === 1 && Date.now() - t < 2500);
   await stop(srv); srv = await start(); // server memory cleared
+
+  let mark = out.length; list = [st('one', A + '/part', 'Cut.mkv', mkv.length), st('two', B + '/whole', 'Cut.mkv', mkv.length)];
+  l = await streams(); r = await film(l[0].url);
+  check('source with only the beginning of the film: plays the whole one from another link', r.b.equals(mkv));
+  check('the log says how much of the film was there', /incomplete file: the source has 9 of 25 MB/.test(out.slice(mark)));
+  asked = 0; list = [st('one', A + '/part?alone', 'Cut.mkv', mkv.length), st('two', B + '/part', 'Cut.mkv', mkv.length), st('three', B + '/whole', 'Other.mkv', mkv.length)];
+  l = await streams(); r = await film(l[0].url);
+  check('only the beginning, and no other link: plays what there is', r.b.equals(mkv.slice(0, PART)));
+  r = await film(l[0].url); check('the next requests do not look for it again', asked === 2 && r.b.equals(mkv.slice(0, PART)));
+  l = await streams();
+  check('it goes last in the list, marked as incomplete: ' + l.map(x => x.name.replace(/\n/g, ' ')).join(', '), /^three/.test(l[1].name) && /^one[^]*Incomplete file$/.test(l[2].name) && !/Incomplete/.test(l[0].name + l[1].name));
+  asked = heads = 0; mark = out.length; list = [st('one', A + '/whole', 'E1.mkv', 10 * mkv.length), st('two', A + '/good', 'E2.mkv', 10 * mkv.length)];
+  l = await streams(); r = await film(l[0].url); const again = await film(l[0].url), other = await film(l[1].url);
+  check('size of a whole season from the add-on: the episode plays as it is, checked only once', r.b.equals(mkv) && again.b.equals(mkv) && other.b.equals(data)
+    && asked === 1 && heads === 2 && !/incomplete file/.test(out.slice(mark)) && !/Incomplete/.test(JSON.stringify(await streams())));
+  await stop(srv); srv = await start();
 
   await stop(srv); srv = await start({ STREMUX_IDLE: 3000, STREMUX_GIVEUP: 30000 });
   for (const u of ['/hangs', '/page']) {

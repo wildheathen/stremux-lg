@@ -136,7 +136,7 @@ function rewrite(st, rest) {
   try { base = encodeURIComponent(Array.from(base).slice(-120).join('')); } catch (e) { base = 'film.mkv'; }
   const out = Object.assign({}, st, { behaviorHints: hints });
   out.url = 'http://127.0.0.1:' + PORT + '/p/' + sign(token) + '/' + token + '/' + base;
-  out.name = (st.name ? st.name + '\n' : '') + NAME + (unstable(st.url) ? '\nUnstable server' : '');
+  out.name = (st.name ? st.name + '\n' : '') + NAME + (isCut(st.url) ? '\nIncomplete file' : unstable(st.url) ? '\nUnstable server' : '');
   return out;
 }
 
@@ -147,10 +147,10 @@ function upstream(rest) { // the sources of all add-ons, untouched
     stats.errors++; note('add-on failed: ' + why(e)); return [];
   }))).then(all => [].concat.apply([], all));
 }
-function streams(rest) { // sources on servers that are failing go last, without changing the order of the others
+function streams(rest) { // sources on servers that are failing, and films with a piece missing, go last, without changing the order of the others
   return upstream(rest).then(all => {
     const good = [], bad = [];
-    all.forEach(st => { const x = safeRewrite(st, rest); if (x) (unstable(st.url) ? bad : good).push(x); });
+    all.forEach(st => { const x = safeRewrite(st, rest); if (x) (unstable(st.url) || isCut(st.url) ? bad : good).push(x); });
     return { streams: good.concat(bad) };
   });
 }
@@ -302,6 +302,50 @@ function probe(link, h, size, name) { // returns the final address if the file a
   });
 }
 
+// A server may only have the beginning of a film: it plays, then stops after a few minutes, and it cannot jump because the
+// index is at the end. A size smaller than the one given by the add-on raises the doubt, but that can also be the size of a
+// whole season. The answer comes from the film: an MKV says in its first bytes how long it is.
+const cuts = new Map(); // by link: { t, p, done, cut }
+const checked = link => { const c = cuts.get(link); return c && Date.now() - c.t < MEMORY_MS ? c : null; };
+const isCut = link => { const c = checked(link); return !!c && c.done && c.cut; };
+function mkvSize(b) { // size of the whole file, 0 if it does not say
+  const read = p => { // a number, and where it ends
+    const n = Math.clz32(b[p]) - 23, top = 255 >> n; let v = b[p] & top, known = v !== top;
+    for (let i = 1; i < n; i++) { v = v * 256 + b[p + i]; known = known || b[p + i] !== 255; }
+    return n < 9 && p + n <= b.length && known ? [v, p + n] : null;
+  };
+  const head = b.length > 4 && b.readUInt32BE(0) === 0x1a45dfa3 && read(4), at = head ? head[0] + head[1] : b.length;
+  const film = at + 4 < b.length && b.readUInt32BE(at) === 0x18538067 && read(at + 4);
+  return film ? film[0] + film[1] : 0;
+}
+function firstBytes(item) {
+  return new Promise(ok => {
+    const state = { closed: false, req: null }, parts = [];
+    const end = () => { if (state.closed) return; state.closed = true; clearTimeout(t); if (state.req) state.req.abort(); ok(Buffer.concat(parts)); };
+    const t = setTimeout(end, 8000);
+    openUp(item.u, 'GET', Object.assign({ 'User-Agent': 'Stremio', Accept: '*/*' }, item.h, { Range: 'bytes=0-255' }), state, (e, up) => {
+      if (state.closed || e || up.statusCode !== 206) { if (up) up.destroy(); return end(); }
+      up.on('data', d => { if (!state.closed) parts.push(d); });
+      up.on('end', end); up.on('aborted', end); up.on('error', end); up.on('close', end);
+    }, item.n);
+  });
+}
+function complete(item, total) { // if the film is cut, looks for the whole one on another link
+  const old = checked(item.u);
+  if (old) return old.p;
+  const c = { t: Date.now(), p: null, done: false, cut: false };
+  c.p = firstBytes(item).then(b => {
+    const whole = mkvSize(b);
+    if (whole <= total) return false;
+    c.cut = true;
+    note('incomplete file: the source has ' + Math.round(total / 1e6) + ' of ' + Math.round(whole / 1e6) + ' MB');
+    return rescue(item, whole);
+  }).then(ok => { c.done = true; if (ok) cuts.delete(item.u); });
+  if (cuts.size > 50) cuts.clear();
+  cuts.set(item.u, c);
+  return c.p;
+}
+
 function proxy(req, res, item) {
   const extra = {};
   Object.keys(item.h || {}).forEach(k => { if (!/^(host|range|connection)$/i.test(k)) extra[k] = String(item.h[k]); });
@@ -423,7 +467,7 @@ function multi(req, res, item) {
   const agents = { 'http:': new http.Agent(opt), 'https:': new https.Agent(opt) };
   const segs = []; // blocks in order; the first one is being sent to the player
   let next = +range[1], end = range[2] ? +range[2] : Infinity, total = 0;
-  let active = 0, conns = 1, held = 0, failSince = 0, good = 0, usual = 0, emptyAt = 0, waiting = 0, moved = 0, headed = false, closed = false, rescued = false;
+  let active = 0, conns = 1, held = 0, failSince = 0, good = 0, usual = 0, emptyAt = 0, waiting = 0, moved = 0, headed = false, closed = false, rescued = false, doubted = false;
 
   const id = ++requests, opened = Date.now(), inMB = n => Math.round(n / 1e6);
   let delivered = 0, lost = false;
@@ -528,6 +572,10 @@ function multi(req, res, item) {
       c.up = up;
       const cr = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(up.headers['content-range'] || '');
       if (up.statusCode !== 206 || !cr || +cr[1] !== s.from + s.got) return retry(s, c, 'status ' + up.statusCode);
+      if (!headed && +cr[3] < item.z && !doubted && !(checked(item.u) || {}).done) {
+        doubted = true; s.conn = null; drop(c); release(c); s.by = s; // the player waits: it must get the size of the whole film
+        return complete(item, +cr[3]).then(() => fetch(s));
+      }
       if (!headed) {
         total = +cr[3]; end = Math.min(end, total - 1);
         s.len = Math.min(s.len, +cr[2] - s.from + 1); next = s.from + s.len;
