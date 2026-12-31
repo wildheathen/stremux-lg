@@ -6,6 +6,10 @@
 
 - The status page and the log say how many requests the link of the film has received: some services disable a link after a
   number of them. When a link is refused, the log says after how many.
+- When a source only has the beginning of a film, Stremux plays the whole one from another link. Such a film used to stop after
+  a few minutes, and jumping ahead did not work. Without another link it plays what there is, the status page says how much of
+  the film is missing, and for 15 minutes the source goes last in the list, marked "Incomplete file". It works with MKV files,
+  when the add-on gives the size of the film.
 
 ## [1.3.0] - 2026-12-27
 

@@ -115,6 +115,8 @@ Se una sorgente si guasta:
 - continua con l'indirizzo che funziona, anche se nel frattempo il link dell'add-on è scaduto;
 - se non funziona più niente, richiede l'elenco agli add-on e continua con **lo stesso file** (stesso nome e stessa dimensione)
   da un altro link. Senza una copia identica il film si ferma;
+- se la sorgente ha solo l'inizio del film, cerca quello intero allo stesso modo. Se non c'è riproduce quello che trova, e la
+  sorgente va in fondo all'elenco, con la scritta "Incomplete file" (solo per i file MKV);
 - le sorgenti dei server che hanno dato errori negli ultimi 15 minuti vanno in fondo, con la scritta "Unstable server".
 
 ## Sicurezza

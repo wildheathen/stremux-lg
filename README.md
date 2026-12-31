@@ -112,6 +112,8 @@ If a source breaks:
 - it goes on with the address that works, even if the add-on link has expired in the meantime;
 - if nothing works any more, it asks your add-ons again and goes on with **the same file** (same name and size) from another
   link. Without an identical copy the film stops;
+- if the source only has the beginning of the film, it looks for the whole one in the same way. If there is none it plays what
+  there is, and the source goes last in the list, marked "Incomplete file" (MKV files only);
 - sources on servers that failed in the last 15 minutes go last, marked "Unstable server".
 
 ## Security
